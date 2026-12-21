@@ -26,12 +26,8 @@ struct CanvasView: UIViewRepresentable {
         canvasView.backgroundColor = .white
         canvasView.isOpaque = true
 
-        // mathdb is Apple Pencil only. Debug builds also accept mouse/finger so the simulator is usable.
-        #if DEBUG
-        canvasView.drawingPolicy = .anyInput
-        #else
+        // mathdb is Apple Pencil only, in every build: fingers scroll, they never draw.
         canvasView.drawingPolicy = .pencilOnly
-        #endif
 
         // Observing the tool picker keeps the canvas tool in sync with the palette.
         toolPicker.addObserver(canvasView)

@@ -12,11 +12,14 @@ nonisolated enum InkFeatures {
 
     /// Extracts each stroke's points, in drawing order, in canvas coordinates.
     static func strokes(from drawing: PKDrawing) -> [[SIMD2<Float>]] {
-        drawing.strokes.map { stroke in
-            stroke.path.map { point in
-                let location = point.location.applying(stroke.transform)
-                return SIMD2(Float(location.x), Float(location.y))
-            }
+        drawing.strokes.map(points(of:))
+    }
+
+    /// One stroke's points, in drawing order, in canvas coordinates.
+    static func points(of stroke: PKStroke) -> [SIMD2<Float>] {
+        stroke.path.map { point in
+            let location = point.location.applying(stroke.transform)
+            return SIMD2(Float(location.x), Float(location.y))
         }
     }
 

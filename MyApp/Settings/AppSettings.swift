@@ -5,6 +5,7 @@ import Foundation
 nonisolated enum AppSettings {
     enum Key {
         static let handwritingRetention = "handwritingRetention"
+        static let notesShowsDetectedLines = "notes.showsDetectedLines"
     }
 
     enum Default {
