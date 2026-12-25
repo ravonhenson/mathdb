@@ -8,12 +8,13 @@ import PencilKit
 struct HandwritingLaTeXSheet: View {
     let title: String
     @Binding var text: String
+    /// Turns the recognized LaTeX into what's inserted, e.g. `$…$` for card text.
+    var format: (String) -> String = { $0 }
 
     @Environment(\.dismiss) private var dismiss
     @State private var drawing = PKDrawing()
     /// Changes on clear so a fresh, blank canvas is created (see `CanvasView`).
     @State private var canvasID = 0
-    @State private var toolPicker = PKToolPicker()
     @State private var latex = ""
     @State private var errorMessage: String?
     @State private var isRecognizing = false
@@ -24,7 +25,7 @@ struct HandwritingLaTeXSheet: View {
 
     var body: some View {
         NavigationStack {
-            CanvasView(drawing: $drawing, toolPicker: toolPicker, bottomInset: trayHeight)
+            CanvasView(drawing: $drawing, bottomInset: trayHeight)
                 .id(canvasID)
                 .overlay {
                     if drawing.strokes.isEmpty {
@@ -89,6 +90,12 @@ struct HandwritingLaTeXSheet: View {
                 }
             }
             .disabled(latex.isEmpty || isRecognizing)
+            .scenarioControl("Use Written Math", enabled: !latex.isEmpty && !isRecognizing) { insert(replacing: true) }
+            #if DEBUG
+            // Scenarios "write" a test ink line (by name) into the canvas.
+            Color.clear.frame(width: 0, height: 0)
+                .scenarioTextField("Write Math Ink", text: Binding(get: { "" }, set: { drawing = TestInk.drawing([$0]); canvasID += 1 }))
+            #endif
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,7 +127,8 @@ struct HandwritingLaTeXSheet: View {
     }
 
     private func insert(replacing: Bool) {
-        text = replacing || text.isEmpty ? latex : "\(text) \(latex)"
+        let inserted = format(latex)
+        text = replacing || text.isEmpty ? inserted : "\(text) \(inserted)"
         dismiss()
     }
 

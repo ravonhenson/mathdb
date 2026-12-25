@@ -1,13 +1,19 @@
+import MathDBCore
 import SwiftUI
 import UIKit
 
 /// The floating tray over the page: recognition status, a typeset preview of the
-/// whole document, and its LaTeX source. Collapses to just the status row.
+/// note's LaTeX layer (laid out as the exported PDF will be), each line's reading, and
+/// the LaTeX source. Collapses to just the status row.
 struct DocumentPanel: View {
     let document: NoteDocument
     let lines: [NoteLine]
     let isRecognizing: Bool
     let errorMessage: String?
+    /// Lines whose reading the user typed in, by index.
+    var fixedLines: Set<Int> = []
+    /// Opens the fix sheet for the line at this index.
+    var onFixLine: ((Int) -> Void)? = nil
 
     @State private var isExpanded = true
     @State private var showsSource = false
@@ -31,7 +37,7 @@ struct DocumentPanel: View {
                     if !lines.isEmpty {
                         linesDisclosure
                     }
-                    if document.hasMath {
+                    if document.hasContent {
                         sourceDisclosure
                     }
                 }
@@ -55,7 +61,7 @@ struct DocumentPanel: View {
                 UIPasteboard.general.string = document.texSource
             }
             .labelStyle(.iconOnly)
-            .disabled(!document.hasMath)
+            .disabled(!document.hasContent)
             Button(isExpanded ? "Collapse" : "Expand",
                    systemImage: isExpanded ? "chevron.down" : "chevron.up") {
                 withAnimation { isExpanded.toggle() }
@@ -74,7 +80,7 @@ struct DocumentPanel: View {
             ScrollView(.vertical) {
                 // A failed render is flagged on the source disclosure rather than opening it,
                 // so the tray stays small enough to keep writing.
-                LaTeXView(latex: document.previewLaTeX, maxHeight: .infinity) { ok in
+                DocumentPreviewView(document: document) { ok in
                     renderFailed = !ok
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { previewHeight = $0 }
@@ -85,7 +91,7 @@ struct DocumentPanel: View {
             .accessibilityHidden(document.isEmpty)
 
             if document.isEmpty {
-                Text("Write math with Apple Pencil. Each line becomes an equation; leave a gap to start a new block. Touch and hold a line's box to move it.")
+                Text("Write with Apple Pencil. Pick Auto, Math, or Text before writing; switch to Math mid-sentence for inline math, or tap a line (or an outlined piece of math) to switch it. Write side by side for columns. Leave a gap to start a new paragraph. Touch and hold a box to move its line.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -103,8 +109,19 @@ struct DocumentPanel: View {
                                 .monospacedDigit()
                                 .bold()
                                 .foregroundStyle(Self.color(for: line.status))
-                            lineDetail(line.status)
+                            Text(fixedLines.contains(line.id) ? "\(Self.kindLabel(for: line)), fixed"
+                                                              : Self.kindLabel(for: line))
+                                .foregroundStyle(.secondary)
+                            lineDetail(line)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                            if let onFixLine {
+                                Button("Fix Line \(line.id + 1)", systemImage: "pencil") { onFixLine(line.id) }
+                                    .labelStyle(.iconOnly)
+                                    .disabled(line.isPending)
+                                    .scenarioControl("Fix Line \(line.id + 1)", enabled: !line.isPending) {
+                                        onFixLine(line.id)
+                                    }
+                            }
                         }
                     }
                 }
@@ -117,18 +134,32 @@ struct DocumentPanel: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
+        .scenarioControl("Lines List", selected: showsLines) { showsLines.toggle() }
     }
 
     @ViewBuilder
-    private func lineDetail(_ status: NoteLine.Status) -> some View {
-        switch status {
+    private func lineDetail(_ line: NoteLine) -> some View {
+        switch line.status {
         case .pending:
             Text("Waiting to be read…").foregroundStyle(.secondary)
-        case .recognized(let latex):
-            Text(latex).monospaced().textSelection(.enabled)
-        case .failed(let message):
-            Text(message).foregroundStyle(.red)
+        case .recognized(let runs) where runs.count == 1 && runs[0].kind == .math:
+            Text(runs[0].content).monospaced().textSelection(.enabled)
+        case .recognized:
+            Text(line.readingText ?? "").textSelection(.enabled)
+        case .failed(let error):
+            Text(error.message).foregroundStyle(.red)
         }
+    }
+
+    /// "Math", "Text", or "Text + math", noting when Auto decided it.
+    private static func kindLabel(for line: NoteLine) -> String {
+        let kind = switch line.composition {
+        case .math: "Math"
+        case .text: "Text"
+        case .mixed: "Text + math"
+        case nil: "Auto"
+        }
+        return line.mode == .auto && line.composition != nil ? "\(kind) (auto)" : kind
     }
 
     private static func color(for status: NoteLine.Status) -> Color {
@@ -173,12 +204,16 @@ struct DocumentPanel: View {
 
 #Preview {
     let lines = [
-        NoteLine(id: 0, bounds: CGRect(x: 80, y: 40, width: 200, height: 30), strokeIndices: [0],
-                 status: .recognized("f(x)=x^{2}+2x")),
-        NoteLine(id: 1, bounds: CGRect(x: 80, y: 80, width: 200, height: 30), strokeIndices: [1],
-                 status: .recognized("f'(x)=2x+2")),
+        NoteLine(id: 0, bounds: CGRect(x: 80, y: 40, width: 300, height: 30), strokeIndices: [0], mode: .text,
+                 status: .recognized([
+                     NoteRun(kind: .text, content: "Suppose", bounds: .zero, strokeIndices: [0]),
+                     NoteRun(kind: .math, content: "f", bounds: .zero, strokeIndices: [0]),
+                     NoteRun(kind: .text, content: "is differentiable. Then", bounds: .zero, strokeIndices: [0]),
+                 ])),
+        NoteLine(id: 1, bounds: CGRect(x: 80, y: 80, width: 200, height: 30), strokeIndices: [1], mode: .auto,
+                 status: .recognized([NoteRun(kind: .math, content: "f'(x)=2x+2", bounds: .zero, strokeIndices: [1])])),
     ]
-    DocumentPanel(document: NoteDocument(lines: lines, page: .letter), lines: lines,
+    DocumentPanel(document: NoteDocument(title: "Lemma 1", lines: lines, page: .letter), lines: lines,
                   isRecognizing: false, errorMessage: nil)
         .padding()
 }

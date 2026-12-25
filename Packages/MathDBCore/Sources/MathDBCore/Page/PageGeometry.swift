@@ -7,19 +7,25 @@ import Foundation
 /// so the same ink sits in the same place on every device and window size. The page
 /// has no fixed height: it grows as you write. You can write across the full width;
 /// the generated LaTeX document uses the page's margins for its own layout.
-nonisolated struct PageGeometry: Equatable {
+public struct PageGeometry: Equatable, Sendable {
     /// US Letter width.
-    var width: CGFloat = 612
+    public var width: CGFloat = 612
     /// The margins of the generated LaTeX document. Not enforced on the page.
-    var horizontalMargin: CGFloat = 72
-    /// Typical distance between handwritten lines: the scale the line segmenter and
-    /// block detection work at.
-    var lineSpacing: CGFloat = 40
+    public var horizontalMargin: CGFloat = 72
+    /// Typical distance between handwritten lines: the scale that line, column, and
+    /// paragraph detection work at.
+    public var lineSpacing: CGFloat = 40
 
-    static let letter = PageGeometry()
+    public init(width: CGFloat = 612, horizontalMargin: CGFloat = 72, lineSpacing: CGFloat = 40) {
+        self.width = width
+        self.horizontalMargin = horizontalMargin
+        self.lineSpacing = lineSpacing
+    }
+
+    public static let letter = PageGeometry()
 
     /// The margin as a LaTeX length, e.g. "1in".
-    var marginLaTeX: String {
+    public var marginLaTeX: String {
         let inches = Double(horizontalMargin / 72)
         return String(format: "%gin", (inches * 100).rounded() / 100)
     }

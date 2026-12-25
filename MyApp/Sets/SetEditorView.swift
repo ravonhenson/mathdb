@@ -1,7 +1,8 @@
-import SwiftUI
+import MathDBCore
 import SwiftData
+import SwiftUI
 
-/// Creates a new set, or edits an existing set's title and grading.
+/// Creates a new set, or edits an existing set's title, study options, and grading.
 struct SetEditorView: View {
     /// The set to edit, or `nil` to create a new one.
     let set: ProblemSet?
@@ -10,11 +11,13 @@ struct SetEditorView: View {
     @Environment(\.modelContext) private var modelContext
     @State private var title: String
     @State private var grading: GradingSettings
+    @State private var study: StudySettings
 
     init(set: ProblemSet? = nil) {
         self.set = set
         _title = State(initialValue: set?.title ?? "")
         _grading = State(initialValue: set?.grading ?? .default)
+        _study = State(initialValue: set?.study ?? .default)
     }
 
     private var trimmedTitle: String {
@@ -27,6 +30,7 @@ struct SetEditorView: View {
                 Section("Title") {
                     TextField("Title", text: $title)
                 }
+                StudySettingsSection(study: $study)
                 GradingSettingsSection(grading: $grading)
             }
             .navigationTitle(set == nil ? "New Set" : "Set Options")
@@ -47,11 +51,67 @@ struct SetEditorView: View {
         if let set {
             set.title = trimmedTitle
             set.grading = grading
+            set.study = study
             set.updatedAt = .now
         } else {
-            modelContext.insert(ProblemSet(title: trimmedTitle, grading: grading))
+            modelContext.insert(ProblemSet(title: trimmedTitle, grading: grading, study: study))
         }
         dismiss()
+    }
+}
+
+/// The per-set study options: daily limits, retention, and steps.
+struct StudySettingsSection: View {
+    @Binding var study: StudySettings
+
+    var body: some View {
+        Section {
+            Stepper("New cards a day: \(study.newCardsPerDay)", value: $study.newCardsPerDay, in: 0...500, step: 5)
+            Stepper("Reviews a day: \(study.reviewsPerDay)", value: $study.reviewsPerDay, in: 10...5000, step: 10)
+        } header: {
+            Text("Daily Limits")
+        }
+
+        Section {
+            LabeledContent("Remember") {
+                HStack {
+                    Slider(value: $study.desiredRetention, in: 0.7...0.97, step: 0.01)
+                        .frame(maxWidth: 260)
+                    Text(study.desiredRetention, format: .percent.precision(.fractionLength(0)))
+                        .monospacedDigit()
+                        .frame(width: 44, alignment: .trailing)
+                }
+            }
+            LabeledContent("Learning steps") {
+                StepsField(steps: $study.learningSteps)
+            }
+            LabeledContent("Relearning steps") {
+                StepsField(steps: $study.relearningSteps)
+            }
+        } header: {
+            Text("Scheduling")
+        } footer: {
+            Text("Cards come back when you'd have this chance of remembering them; higher means more reviews. Steps are minutes between showings of a new or forgotten card before it moves to days, such as \u{201C}1 10\u{201D}.")
+        }
+    }
+}
+
+/// Minutes as space-separated numbers, e.g. "1 10".
+private struct StepsField: View {
+    @Binding var steps: [Int]
+    @State private var text = ""
+
+    var body: some View {
+        TextField("Minutes", text: $text)
+            .keyboardType(.numbersAndPunctuation)
+            .multilineTextAlignment(.trailing)
+            .monospacedDigit()
+            .onAppear { text = steps.map(String.init).joined(separator: " ") }
+            .onChange(of: text) {
+                steps = text.split(whereSeparator: { $0 == " " || $0 == "," })
+                    .compactMap { Int($0) }
+                    .filter { $0 > 0 }
+            }
     }
 }
 
@@ -88,9 +148,9 @@ struct GradingSettingsSection: View {
             Stepper("Pause after \(grading.idleTimeoutMinutes) min idle", value: $grading.idleTimeoutMinutes,
                     in: 1...30)
         } header: {
-            Text("Grading")
+            Text("Suggested Ratings")
         } footer: {
-            Text("A correct answer is graded by time spent on the problem; slower than Good is Hard. A wrong answer is Again. The timer pauses when there's no Apple Pencil activity.")
+            Text("When a card checks written answers, a rating is suggested: by time spent if the answer is right (slower than Good is Hard), Again if it's wrong. You always choose the rating. The timer pauses when there's no Apple Pencil activity.")
         }
     }
 }

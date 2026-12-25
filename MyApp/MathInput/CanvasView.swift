@@ -9,13 +9,11 @@ import PencilKit
 /// while a new canvas is guaranteed to start blank.
 struct CanvasView: UIViewRepresentable {
     @Binding var drawing: PKDrawing
-    /// Shared across canvases so the selected tool survives a clear.
-    let toolPicker: PKToolPicker
     /// Height of UI floating over the bottom of the canvas, so ink beneath it can be scrolled into view.
     var bottomInset: CGFloat = 0
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(drawing: $drawing, toolPicker: toolPicker)
+        Coordinator(drawing: $drawing)
     }
 
     func makeUIView(context: Context) -> ExpandingCanvasView {
@@ -29,11 +27,6 @@ struct CanvasView: UIViewRepresentable {
         // mathdb is Apple Pencil only, in every build: fingers scroll, they never draw.
         canvasView.drawingPolicy = .pencilOnly
 
-        // Observing the tool picker keeps the canvas tool in sync with the palette.
-        toolPicker.addObserver(canvasView)
-        canvasView.pencilKitResponderState.activeToolPicker = toolPicker
-        canvasView.pencilKitResponderState.toolPickerVisibility = .visible
-
         return canvasView
     }
 
@@ -46,17 +39,11 @@ struct CanvasView: UIViewRepresentable {
         }
     }
 
-    static func dismantleUIView(_ canvasView: ExpandingCanvasView, coordinator: Coordinator) {
-        coordinator.toolPicker.removeObserver(canvasView)
-    }
-
     final class Coordinator: NSObject, PKCanvasViewDelegate {
         var drawing: Binding<PKDrawing>
-        let toolPicker: PKToolPicker
 
-        init(drawing: Binding<PKDrawing>, toolPicker: PKToolPicker) {
+        init(drawing: Binding<PKDrawing>) {
             self.drawing = drawing
-            self.toolPicker = toolPicker
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {

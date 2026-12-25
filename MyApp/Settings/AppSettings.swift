@@ -1,15 +1,17 @@
 import Foundation
 
 /// Keys and defaults for app-wide settings stored in `UserDefaults` (via `@AppStorage`).
-/// Grading is configured per problem set (see `GradingSettings`), not here.
+/// Grading and study options are per set (see `GradingSettings`, `StudySettings`), not here.
 nonisolated enum AppSettings {
     enum Key {
         static let handwritingRetention = "handwritingRetention"
         static let notesShowsDetectedLines = "notes.showsDetectedLines"
+        static let answerSource = "study.answerSource"
     }
 
     enum Default {
         static let handwritingRetention = HandwritingRetention.all
+        static let answerSource = AnswerSource.answerBox
     }
 }
 
@@ -31,22 +33,35 @@ nonisolated enum HandwritingRetention: String, CaseIterable, Identifiable {
     }
 }
 
-/// How a recognized answer is compared with an accepted answer.
-nonisolated enum AnswerMatching: String, CaseIterable, Identifiable, Codable {
-    /// Same LaTeX after normalizing whitespace and formatting.
-    case exact
-    /// Mathematically equal, e.g. `\frac{1}{2}` and `0.5`.
-    case equivalent
-    /// Numerically within a tolerance.
-    case tolerance
+/// Where the answer is written when studying a card that checks answers.
+nonisolated enum AnswerSource: String, CaseIterable, Identifiable {
+    /// A separate box under the page; everything written there is the answer.
+    case answerBox
+    /// A line on the page, marked with the Answer tool.
+    case selectedLine
+    /// The last line written on the page.
+    case lastLine
 
     var id: Self { self }
 
     var title: String {
         switch self {
-        case .exact: "Exact"
-        case .equivalent: "Equivalent"
-        case .tolerance: "Within Tolerance"
+        case .answerBox: "Answer Box"
+        case .selectedLine: "Selected Line"
+        case .lastLine: "Last Line"
         }
+    }
+
+    var explanation: String {
+        switch self {
+        case .answerBox: "Write your answer in a separate box under the page."
+        case .selectedLine: "Tap the target button, then tap the line that is your answer."
+        case .lastLine: "The last line you write on the page is your answer."
+        }
+    }
+
+    static var current: AnswerSource {
+        UserDefaults.standard.string(forKey: AppSettings.Key.answerSource)
+            .flatMap(AnswerSource.init(rawValue:)) ?? AppSettings.Default.answerSource
     }
 }

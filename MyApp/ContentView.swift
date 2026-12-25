@@ -8,15 +8,14 @@ struct ContentView: View {
         case notes, sets, settings
     }
 
-    let notesSession: NoteSession
-
     /// Restored per window, so the selected tab survives the app being closed.
     @SceneStorage("ContentView.selectedTab") private var selection = Destination.notes
+    @State private var navigation = AppNavigation()
 
     var body: some View {
         TabView(selection: $selection) {
             Tab("Notes", systemImage: "note.text", value: .notes) {
-                NotesView(session: notesSession)
+                NotesView()
             }
             Tab("Sets", systemImage: "square.stack.3d.up", value: .sets) {
                 SetsView()
@@ -25,10 +24,19 @@ struct ContentView: View {
                 SettingsView()
             }
         }
+        .environment(navigation)
+        .scenarioControl("Notes", selected: selection == .notes) { selection = .notes }
+        .scenarioControl("Sets", selected: selection == .sets) { selection = .sets }
+        .scenarioControl("Settings", selected: selection == .settings) { selection = .settings }
+        .onChange(of: navigation.requestedTab) { _, tab in
+            guard let tab else { return }
+            selection = tab
+            navigation.requestedTab = nil
+        }
     }
 }
 
 #Preview {
-    ContentView(notesSession: NoteSession())
-        .modelContainer(for: ProblemSet.self, inMemory: true)
+    ContentView()
+        .modelContainer(for: [Note.self, ProblemSet.self], inMemory: true)
 }

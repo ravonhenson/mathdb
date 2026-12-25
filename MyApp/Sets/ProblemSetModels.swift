@@ -1,7 +1,8 @@
 import Foundation
+import MathDBCore
 import SwiftData
 
-/// A named collection of problems with its own grading settings.
+/// A set of cards to study, with its own grading and study options.
 @Model
 final class ProblemSet {
     @Attribute(.unique) var id: UUID
@@ -9,45 +10,144 @@ final class ProblemSet {
     var createdAt: Date
     var updatedAt: Date
     var grading: GradingSettings
+    /// Optional only so sets stored before study options existed open: SwiftData can't
+    /// fill a new non-optional struct into existing rows. Use `study`.
+    private var storedStudy: StudySettings?
+
+    var study: StudySettings {
+        get { storedStudy ?? .default }
+        set { storedStudy = newValue }
+    }
 
     @Relationship(deleteRule: .cascade, inverse: \Problem.set)
     var problems: [Problem] = []
 
-    init(title: String, grading: GradingSettings = .default) {
+    init(title: String, grading: GradingSettings = .default, study: StudySettings = .default) {
         id = UUID()
         self.title = title
         createdAt = .now
         updatedAt = .now
         self.grading = grading
+        storedStudy = study
     }
 
-    /// Problems in the order the user arranged them. (Relationships don't keep order.)
+    /// Cards in the order the user arranged them. (Relationships don't keep order.)
     var orderedProblems: [Problem] {
         problems.sorted { $0.sortIndex < $1.sortIndex }
     }
+
+    /// Today's session: due and new cards within the daily limits.
+    func studyQueue(now: Date = .now) -> StudyQueue {
+        let today = StudyDay(containing: now)
+        var newDone = 0
+        var reviewsDone = 0
+        for card in problems {
+            for log in card.reviews where log.reviewedAt >= today.start {
+                switch log.scheduleBefore.phase {
+                case .new: newDone += 1
+                case .review: reviewsDone += 1
+                case .learning, .relearning: break
+                }
+            }
+        }
+        let cards = problems.filter { !$0.isSuspended }
+            .map { StudyQueue.Card(id: $0.id, order: $0.sortIndex, schedule: $0.schedule) }
+        return StudyQueue(cards: cards, settings: study, now: now,
+                          newDoneToday: newDone, reviewsDoneToday: reviewsDone)
+    }
 }
 
-/// A single problem: a LaTeX prompt and the answers that count as correct.
+/// A card: a front and a back, each card text (see `CardText`) and optional ink, and
+/// the answers that count as correct when an answer is checked.
+///
+/// The class keeps its first name, `Problem`, so stored sets open without a migration.
 @Model
 final class Problem {
     @Attribute(.unique) var id: UUID
     var set: ProblemSet?
     var sortIndex: Int
-    /// The problem statement, as valid LaTeX.
-    var prompt: String
-    /// The answer is correct if it matches any of these.
+    /// The front, as card text. Stored as `prompt` before cards had backs.
+    @Attribute(originalName: "prompt") var front: String
+    /// The back, as card text: the answer or explanation shown after revealing.
+    var back: String = ""
+    /// Handwriting on the front, as `PKDrawing` data.
+    @Attribute(.externalStorage) var frontInk: Data? = nil
+    @Attribute(.externalStorage) var backInk: Data? = nil
+    /// A picture on the front or back (PNG): a portion of a PDF, such as printed math.
+    @Attribute(.externalStorage) var frontImage: Data? = nil
+    @Attribute(.externalStorage) var backImage: Data? = nil
+    /// The PDF note this card was made from, if any.
+    var sourcePDFNoteID: UUID? = nil
+    /// If not empty, a written answer is recognized and checked against these.
     var answers: [AcceptedAnswer]
+    /// Optional for the same reason as `ProblemSet.storedStudy`. Use `schedule`.
+    private var storedSchedule: CardSchedule?
+    /// Left out of study until unsuspended.
+    var isSuspended: Bool = false
+    /// The note this card was made from, if any.
+    var sourceNoteID: UUID? = nil
+    /// The `LineKey` values of the note lines the card was made from, so the note can
+    /// show which lines are already in a card. Optional so older stores open.
+    var sourceLineKeys: [UInt64]? = nil
+    /// `0`: `front` is bare LaTeX, from before card text; upgraded at launch (see
+    /// `ModelContainer.upgradeCardText`). `1`: card text.
+    var textFormat: Int = 0
     var createdAt: Date
     var updatedAt: Date
 
-    init(prompt: String, answers: [AcceptedAnswer], sortIndex: Int) {
+    @Relationship(deleteRule: .cascade, inverse: \ReviewLog.card)
+    var reviews: [ReviewLog] = []
+
+    init(front: String, back: String = "", answers: [AcceptedAnswer] = [], sortIndex: Int) {
         id = UUID()
-        self.prompt = prompt
+        self.front = front
+        self.back = back
         self.answers = answers
         self.sortIndex = sortIndex
+        textFormat = 1
         createdAt = .now
         updatedAt = .now
     }
+
+    var schedule: CardSchedule {
+        get { storedSchedule ?? .new }
+        set { storedSchedule = newValue }
+    }
+
+    var isNew: Bool { schedule.phase == .new }
+}
+
+/// One rating of one card: what it was, how long it took, and the card's schedule
+/// before, so the rating can be undone.
+@Model
+final class ReviewLog {
+    @Attribute(.unique) var id: UUID
+    var card: Problem?
+    var reviewedAt: Date
+    var ratingRaw: Int
+    var scheduleBefore: CardSchedule
+    /// Time spent working, not counting idle pauses.
+    var activeSeconds: Double
+    /// The recognized written answer, if the card checks answers.
+    var answerLaTeX: String?
+    var wasCorrect: Bool?
+    /// The handwriting from the attempt, kept per Settings ▸ Keep Handwriting.
+    @Attribute(.externalStorage) var ink: Data?
+
+    init(card: Problem, reviewedAt: Date, rating: Rating, scheduleBefore: CardSchedule,
+         activeSeconds: Double, answerLaTeX: String?, wasCorrect: Bool?, ink: Data?) {
+        id = UUID()
+        self.card = card
+        self.reviewedAt = reviewedAt
+        ratingRaw = rating.rawValue
+        self.scheduleBefore = scheduleBefore
+        self.activeSeconds = activeSeconds
+        self.answerLaTeX = answerLaTeX
+        self.wasCorrect = wasCorrect
+        self.ink = ink
+    }
+
+    var rating: Rating { Rating(rawValue: ratingRaw) ?? .again }
 }
 
 /// One answer that counts as correct, and how to compare against it.
@@ -56,26 +156,4 @@ nonisolated struct AcceptedAnswer: Codable, Hashable, Identifiable {
     var latex: String
     /// `nil` uses the set's default matching.
     var matching: AnswerMatching?
-}
-
-/// How a set checks answers and turns time into a grade.
-nonisolated struct GradingSettings: Codable, Hashable {
-    /// Default comparison for answers that don't choose their own.
-    var matching: AnswerMatching
-    /// Allowed difference when matching is `.tolerance`.
-    var tolerance: Double
-    /// A correct answer under this many minutes is Easy.
-    var easyUnderMinutes: Int
-    /// A correct answer under this many minutes is Good; slower is Hard.
-    var goodUnderMinutes: Int
-    /// The timer pauses after this many minutes without Apple Pencil activity.
-    var idleTimeoutMinutes: Int
-
-    static let `default` = GradingSettings(
-        matching: .equivalent,
-        tolerance: 0.001,
-        easyUnderMinutes: 2,
-        goodUnderMinutes: 5,
-        idleTimeoutMinutes: 3
-    )
 }

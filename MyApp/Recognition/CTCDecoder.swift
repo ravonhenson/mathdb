@@ -22,24 +22,44 @@ nonisolated struct CTCDecoder {
         latex(from: greedyIDs(logProbs))
     }
 
+    /// Decodes, and also returns the model's confidence: the mean probability of the
+    /// best token over the steps that produced a token (blank steps are ignored, as
+    /// they are almost always confident). 0 when nothing was produced.
+    func decodeWithConfidence(_ logProbs: MLShapedArray<Float>) -> (latex: String, confidence: Float) {
+        let (ids, confidence) = greedy(logProbs)
+        return (latex(from: ids), confidence)
+    }
+
     /// Best token per step, then merge repeats and remove blanks.
     /// e.g. steps "x x _ ^ ^ _ 2" -> "x ^ 2"
     func greedyIDs(_ logProbs: MLShapedArray<Float>) -> [Int] {
+        greedy(logProbs).ids
+    }
+
+    private func greedy(_ logProbs: MLShapedArray<Float>) -> (ids: [Int], confidence: Float) {
         let steps = logProbs.shape[1]
         let width = logProbs.shape[2]
         let scalars = logProbs.scalars
 
         var ids: [Int] = []
         var previous: Int?
+        var tokenLogProbSum: Float = 0
+        var tokenSteps = 0
         for step in 0..<steps {
             let row = scalars[(step * width)..<((step + 1) * width)]
-            let best = row.indices.max { row[$0] < row[$1] }.map { $0 - row.startIndex } ?? blankID
+            let bestIndex = row.indices.max { row[$0] < row[$1] }
+            let best = bestIndex.map { $0 - row.startIndex } ?? blankID
+            if best != blankID, let bestIndex {
+                tokenLogProbSum += row[bestIndex]
+                tokenSteps += 1
+            }
             if best != previous && best != blankID {
                 ids.append(best)
             }
             previous = best
         }
-        return ids
+        let confidence = tokenSteps > 0 ? exp(tokenLogProbSum / Float(tokenSteps)) : 0
+        return (ids, confidence)
     }
 
     /// Joins tokens into LaTeX, adding a space only where LaTeX needs one

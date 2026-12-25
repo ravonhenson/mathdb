@@ -12,10 +12,10 @@ import Foundation
 ///    strokes such as ∫, Σ, and parentheses pull everything they span into their line.
 ///
 /// The result depends only on stroke bounds, so it is cheap to recompute on every change.
-nonisolated enum LineSegmenter {
+public enum LineSegmenter {
     /// Returns stroke indices for each line, top to bottom. Within a line, strokes are
     /// in drawing order.
-    static func segment(_ strokeBounds: [CGRect], page: PageGeometry) -> [[Int]] {
+    public static func segment(_ strokeBounds: [CGRect], page: PageGeometry) -> [[Int]] {
         let body = strokeBounds.indices.filter { !strokeBounds[$0].isNull && !strokeBounds[$0].isInfinite }
 
         var groups = UnionFind(count: strokeBounds.count)
@@ -64,7 +64,7 @@ nonisolated enum LineSegmenter {
     }
 
     /// A long, flat stroke: a fraction bar (or a minus sign, which is harmless here).
-    static func isBar(_ bounds: CGRect, page: PageGeometry) -> Bool {
+    public static func isBar(_ bounds: CGRect, page: PageGeometry) -> Bool {
         bounds.width >= 3 * bounds.height
             && bounds.width >= page.lineSpacing * 0.4
             && bounds.height <= page.lineSpacing * 0.3
@@ -76,14 +76,14 @@ nonisolated enum LineSegmenter {
 }
 
 /// Disjoint sets over `0..<count`, with path compression.
-nonisolated struct UnionFind {
+public struct UnionFind {
     private var parent: [Int]
 
-    init(count: Int) {
+    public init(count: Int) {
         parent = Array(0..<count)
     }
 
-    mutating func find(_ element: Int) -> Int {
+    public mutating func find(_ element: Int) -> Int {
         var root = element
         while parent[root] != root {
             root = parent[root]
@@ -95,7 +95,7 @@ nonisolated struct UnionFind {
         return root
     }
 
-    mutating func union(_ a: Int, _ b: Int) {
+    public mutating func union(_ a: Int, _ b: Int) {
         let rootA = find(a)
         let rootB = find(b)
         if rootA != rootB {
