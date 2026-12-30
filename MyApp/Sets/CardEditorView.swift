@@ -35,7 +35,7 @@ struct CardEditorView: View {
         _answers = State(initialValue: card?.answers ?? [])
     }
 
-    private var hasFront: Bool { !trimmed(front).isEmpty || !frontInk.strokes.isEmpty || card?.frontImage != nil }
+    private var hasFront: Bool { !trimmed(front).isEmpty || !frontInk.strokes.isEmpty }
 
     private func noteExists(_ id: UUID) -> Bool {
         let descriptor = FetchDescriptor<Note>(predicate: #Predicate { $0.id == id })
@@ -71,13 +71,21 @@ struct CardEditorView: View {
                         }
                     }
                 }
-                if let picture = card?.frontImage.flatMap(UIImage.init(data:)) {
-                    CardPictureSection(title: "Front Picture", picture: picture)
+                if let card, let source = card.pdfSource {
+                    Section {
+                        Button("Open PDF", systemImage: "doc.richtext") {
+                            dismiss()
+                            navigation?.showInPDF(source)
+                        }
+                        .scenarioControl("Open PDF") {
+                            dismiss()
+                            navigation?.showInPDF(source)
+                        }
+                    } footer: {
+                        Text("This card was made from page \(source.pageIndex + 1) of a PDF.")
+                    }
                 }
                 FaceEditor(title: "Front", text: $front, ink: $frontInk)
-                if let picture = card?.backImage.flatMap(UIImage.init(data:)) {
-                    CardPictureSection(title: "Back Picture", picture: picture)
-                }
                 FaceEditor(title: "Back", text: $back, ink: $backInk)
                 answersSection
                 if let card {
@@ -116,8 +124,24 @@ struct CardEditorView: View {
         }
     }
 
+    private var checksAnswer: Binding<Bool> {
+        Binding(get: { !answers.isEmpty }, set: { on in
+            if on {
+                answers = [AcceptedAnswer(latex: CardText.answer(in: back) ?? "")]
+            } else {
+                answers = []
+                validity = [:]
+            }
+        })
+    }
+
     private var answersSection: some View {
         Section {
+            Toggle("Check My Written Answer", isOn: checksAnswer)
+                .scenarioControl("Check My Written Answer", selected: !answers.isEmpty) {
+                    checksAnswer.wrappedValue.toggle()
+                }
+            if !answers.isEmpty {
             ForEach($answers) { $answer in
                 AnswerEditorRow(answer: $answer, defaultMatching: set.grading.matching,
                                 isValid: validity[answer.id]) { ok in
@@ -127,15 +151,16 @@ struct CardEditorView: View {
             }
             .onDelete { answers.remove(atOffsets: $0) }
 
-            Button("Add Accepted Answer", systemImage: "plus") {
+            Button("Add Another Accepted Answer", systemImage: "plus") {
                 answers.append(AcceptedAnswer(latex: ""))
             }
+            }
         } header: {
-            Text("Check Written Answers")
+            Text("Answer")
         } footer: {
             Text(answers.isEmpty
-                 ? "Optional. Add an accepted answer and studying shows an Answer box: what you write there is read and checked, and a rating is suggested from the result and your time."
-                 : "A written answer is correct if it matches any of these.")
+                 ? "For a card with one answer to write, like a derivative. When on, studying asks you to write the answer, reads it, and suggests a rating. Leave off for theorems and definitions."
+                 : "What you write is correct if it matches any of these.")
         }
     }
 
@@ -196,25 +221,6 @@ struct CardEditorView: View {
 
 /// One face of a card: text with a live preview, math written with Apple Pencil, and
 /// optional handwriting kept as ink.
-/// A card face's picture (a portion of a PDF), shown above the face's text.
-private struct CardPictureSection: View {
-    let title: String
-    let picture: UIImage
-
-    var body: some View {
-        Section {
-            Image(uiImage: picture)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: 200)
-        } header: {
-            Text(title)
-        } footer: {
-            Text("From a PDF note.")
-        }
-    }
-}
-
 private struct FaceEditor: View {
     let title: String
     @Binding var text: String
@@ -222,20 +228,40 @@ private struct FaceEditor: View {
 
     @State private var isWritingMath = false
     @State private var showsCanvas = false
+    @State private var showsText = false
     @State private var canvasID = 0
     @State private var isValid = true
 
+    private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
         Section {
-            TextField("Text, with $x^2$ for math", text: $text, axis: .vertical)
-                .lineLimit(2...10)
-                .autocorrectionDisabled()
+            // The side as it will look on the card; the text behind it on request.
+            if hasText {
+                CardFaceView(text: text) { isValid = $0 }
+                    .padding(8)
+                    .background(.white, in: .rect(cornerRadius: 10))
+                    .environment(\.colorScheme, .light)
+            }
+            if showsText || !hasText || !isValid {
+                TextField("Text, with $x^2$ for math", text: $text, axis: .vertical)
+                    .lineLimit(2...10)
+                    .autocorrectionDisabled()
+                    .font(.body.monospaced())
+            }
 
             HStack {
                 Button("Write Math", systemImage: "function") { isWritingMath = true }
                 Spacer()
                 Button(showsCanvas ? "Hide Handwriting" : "Handwriting", systemImage: "pencil.and.scribble") {
                     withAnimation { showsCanvas.toggle() }
+                }
+                if hasText && isValid {
+                    Spacer()
+                    Button(showsText ? "Hide Text" : "Edit Text and LaTeX", systemImage: "character.cursor.ibeam") {
+                        withAnimation { showsText.toggle() }
+                    }
+                    .scenarioControl("\(title): Edit Text") { showsText.toggle() }
                 }
             }
             .buttonStyle(.borderless)
@@ -258,12 +284,6 @@ private struct FaceEditor: View {
                     }
             }
 
-            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                CardFaceView(text: text) { isValid = $0 }
-                    .padding(8)
-                    .background(.white, in: .rect(cornerRadius: 10))
-                    .environment(\.colorScheme, .light)
-            }
         } header: {
             Text(title)
         } footer: {

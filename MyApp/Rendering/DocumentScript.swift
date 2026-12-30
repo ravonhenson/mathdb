@@ -24,6 +24,7 @@ nonisolated enum DocumentScript {
         #math.doc .col { min-width: 0; }
         #math.doc .col > p:first-child, #math.doc .col > .katex-display:first-child { margin-top: 0; }
         #math.doc p { margin: 0.35em 0; text-align: justify; hyphens: auto; }
+        #math.doc.card p { text-align: left; hyphens: manual; }
         #math.doc .katex-display { margin: 0.35em 0; overflow-x: auto; overflow-y: hidden; }
         #math.doc .pending { color: #999; text-align: center; margin: 0.35em 0; }
         #math.doc .bad { color: #d33; text-align: center; margin: 0.35em 0; white-space: pre-wrap;
@@ -38,11 +39,14 @@ nonisolated enum DocumentScript {
         });
       }
 
-      window.renderDocument = async function (json, fontSize, forPrint) {
+      // width: lay out at exactly this width (the view's), not the page's, which can lag
+      // behind the view's size and wrap differently from what's shown.
+      // fitHeight: typeset smaller (down to 7px) until it fits that tall. Only the newest
+      // call touches the page: an older one still running stops at its next step.
+      window.renderDocument = async function (json, fontSize, forPrint, forCard, fitHeight, width) {
+        const token = (window.__renderToken = (window.__renderToken || 0) + 1);
         const doc = JSON.parse(json);
         const root = document.getElementById('math');
-        root.className = forPrint ? 'doc print' : 'doc';
-        root.style.fontSize = fontSize + 'px';
 
         let ok = true;
         function math(latex, display) {
@@ -87,9 +91,39 @@ nonisolated enum DocumentScript {
           return html;
         }
 
-        root.innerHTML = (doc.title ? '<h1>' + escapeHTML(doc.title) + '</h1>' : '') + parts(doc.parts);
-        await document.fonts.ready;  // measure only once the embedded fonts are in use
-        return { ok: ok, height: Math.ceil(root.scrollHeight) };
+        const html = (doc.title ? '<h1>' + escapeHTML(doc.title) + '</h1>' : '') + parts(doc.parts);
+        const stale = function () { return token !== window.__renderToken; };
+        async function layout(size) {
+          // Cards are narrow: prose on them is left-aligned, not justified like a page.
+          root.className = forPrint ? 'doc print' : (forCard ? 'doc card' : 'doc');
+          root.style.fontSize = size + 'px';
+          root.style.boxSizing = 'border-box';
+          root.style.width = width ? width + 'px' : '';
+          root.innerHTML = html;
+          // Measure only in the fonts it will show in. fonts.ready alone can resolve before
+          // the prose font has even started loading, and the fallback wraps differently.
+          void root.offsetHeight;
+          try { await document.fonts.load(size + 'px KaTeX_Main'); } catch (e) {}
+          await document.fonts.ready;
+          // On a card, an equation wider than the card is typeset smaller to fit (down
+          // to 60%), so it isn't cut off; past that it still scrolls sideways.
+          if (forCard) {
+            root.querySelectorAll('.katex-display').forEach(function (d) {
+              const over = d.scrollWidth / Math.max(1, d.clientWidth);
+              if (over > 1.01) { d.style.fontSize = Math.max(0.6, 0.98 / over) + 'em'; }
+            });
+          }
+          return Math.ceil(root.scrollHeight);
+        }
+        let size = fontSize;
+        let height = await layout(size);
+        // Padding doesn't shrink with the type, so refine a few times.
+        for (let i = 0; i < 5 && fitHeight && height > fitHeight + 1 && size > 7; i++) {
+          if (stale()) { return { ok: ok, height: height, stale: true }; }
+          size = Math.max(7, size * fitHeight / height * 0.95);
+          height = await layout(size);
+        }
+        return { ok: ok, height: height, stale: stale() };
       };
     })();
     """#

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import MathDBCore
 import SwiftData
@@ -21,6 +22,8 @@ final class ProblemSet {
 
     @Relationship(deleteRule: .cascade, inverse: \Problem.set)
     var problems: [Problem] = []
+    /// The folder whose cards come here by default (see `CardDestination`).
+    var folder: Folder?
 
     init(title: String, grading: GradingSettings = .default, study: StudySettings = .default) {
         id = UUID()
@@ -73,11 +76,8 @@ final class Problem {
     /// Handwriting on the front, as `PKDrawing` data.
     @Attribute(.externalStorage) var frontInk: Data? = nil
     @Attribute(.externalStorage) var backInk: Data? = nil
-    /// A picture on the front or back (PNG): a portion of a PDF, such as printed math.
-    @Attribute(.externalStorage) var frontImage: Data? = nil
-    @Attribute(.externalStorage) var backImage: Data? = nil
-    /// The PDF note this card was made from, if any.
-    var sourcePDFNoteID: UUID? = nil
+    /// Where in a PDF the card was made from, if it was (see `CardComposer`).
+    var pdfSource: PDFSource? = nil
     /// If not empty, a written answer is recognized and checked against these.
     var answers: [AcceptedAnswer]
     /// Optional for the same reason as `ProblemSet.storedStudy`. Use `schedule`.
@@ -151,6 +151,30 @@ final class ReviewLog {
 }
 
 /// One answer that counts as correct, and how to compare against it.
+/// A place in a PDF a card came from: the page and the part of it that was circled, in
+/// page points from the page's top left.
+nonisolated struct PDFSource: Codable, Hashable, Identifiable {
+    var pdfID: UUID
+    /// Counting from 0.
+    var pageIndex: Int
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+
+    init(pdfID: UUID, pageIndex: Int, rect: CGRect) {
+        self.pdfID = pdfID
+        self.pageIndex = pageIndex
+        x = rect.minX
+        y = rect.minY
+        width = rect.width
+        height = rect.height
+    }
+
+    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    var id: Self { self }
+}
+
 nonisolated struct AcceptedAnswer: Codable, Hashable, Identifiable {
     var id = UUID()
     var latex: String

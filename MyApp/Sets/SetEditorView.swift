@@ -30,8 +30,23 @@ struct SetEditorView: View {
                 Section("Title") {
                     TextField("Title", text: $title)
                 }
-                StudySettingsSection(study: $study)
-                GradingSettingsSection(grading: $grading)
+                Section {
+                    Stepper("New cards a day: \(study.newCardsPerDay)", value: $study.newCardsPerDay, in: 0...500, step: 5)
+                } footer: {
+                    Text("Cards you haven't studied yet start at most this many a day, so reviews don't pile up.")
+                }
+                Section {
+                    NavigationLink("Advanced") {
+                        Form {
+                            StudySettingsSection(study: $study)
+                            GradingSettingsSection(grading: $grading)
+                        }
+                        .navigationTitle("Advanced")
+                    }
+                    .scenarioControl("Advanced Set Options") {}
+                } footer: {
+                    Text("Scheduling and answer checking. The defaults suit most sets.")
+                }
             }
             .navigationTitle(set == nil ? "New Set" : "Set Options")
             .navigationBarTitleDisplayMode(.inline)
@@ -60,16 +75,17 @@ struct SetEditorView: View {
     }
 }
 
-/// The per-set study options: daily limits, retention, and steps.
+/// The per-set study options under Advanced: the review limit, retention, and steps.
 struct StudySettingsSection: View {
     @Binding var study: StudySettings
 
     var body: some View {
         Section {
-            Stepper("New cards a day: \(study.newCardsPerDay)", value: $study.newCardsPerDay, in: 0...500, step: 5)
             Stepper("Reviews a day: \(study.reviewsPerDay)", value: $study.reviewsPerDay, in: 10...5000, step: 10)
         } header: {
-            Text("Daily Limits")
+            Text("Daily Limit")
+        } footer: {
+            Text("Reviews past this wait for tomorrow.")
         }
 
         Section {

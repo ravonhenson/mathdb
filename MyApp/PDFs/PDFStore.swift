@@ -1,11 +1,11 @@
 import Foundation
 import OSLog
 import PDFKit
-import PencilKit
+import MathDBCore
 import SwiftData
 import UIKit
 
-/// Imports, deletes, and reads PDFs, and turns PDF notes into cards.
+/// Imports, deletes, and reads PDFs.
 ///
 /// An imported PDF is copied into Application Support, so it doesn't depend on where it
 /// came from (a Files location may go away).
@@ -44,7 +44,7 @@ enum PDFStore {
         return item
     }
 
-    /// Deletes the PDF, its notes, and its file. Cards made from its notes stay.
+    /// Deletes the PDF, its ink, and its file. Cards made from it stay.
     static func delete(_ item: PDFItem, context: ModelContext) {
         let url = item.fileURL
         context.delete(item)
@@ -60,110 +60,23 @@ enum PDFStore {
         PDFDocument(url: item.fileURL)
     }
 
-    // MARK: - Portions
+    // MARK: - Page geometry and text
 
-    /// What's in a portion of a page: its printed text and a picture of it.
-    struct Portion {
-        var pageIndex: Int
-        /// In page points, origin at the page's top left.
-        var rect: CGRect
-        var text: String
-        var image: Data?
-        var isTextSelection: Bool
-    }
-
-    /// The portion of `page` inside `rect`, given in PDFKit page space (origin at the
-    /// bottom left).
-    static func portion(of page: PDFPage, in document: PDFDocument, pageRect rect: CGRect,
-                        isTextSelection: Bool, text: String? = nil) -> Portion {
-        let bounds = page.bounds(for: .mediaBox)
-        let clipped = rect.intersection(bounds)
-        let found = text ?? page.selection(for: clipped)?.string ?? ""
-        let topLeft = CGRect(x: clipped.minX - bounds.minX, y: bounds.maxY - clipped.maxY,
-                             width: clipped.width, height: clipped.height)
-        return Portion(pageIndex: document.index(for: page), rect: topLeft,
-                       text: found.trimmingCharacters(in: .whitespacesAndNewlines),
-                       image: image(of: page, in: clipped)?.pngData(), isTextSelection: isTextSelection)
-    }
-
-    /// A picture of `rect` (page space) of `page`, at twice its printed size.
-    static func image(of page: PDFPage, in rect: CGRect, scale: CGFloat = 2) -> UIImage? {
-        guard rect.width >= 1, rect.height >= 1 else { return nil }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: rect.size, format: format).image { context in
-            UIColor.white.setFill()
-            context.fill(CGRect(origin: .zero, size: rect.size))
-            let cg = context.cgContext
-            // PDF space is y-up; flip, then move the portion to the origin.
-            cg.translateBy(x: 0, y: rect.height)
-            cg.scaleBy(x: 1, y: -1)
-            cg.translateBy(x: -rect.minX, y: -rect.minY)
-            page.draw(with: .mediaBox, to: cg)
-        }
-    }
-
-    /// `rect` (page points, top-left origin) in PDFKit page space.
+    /// `rect` (page points, top-left origin) in PDFKit page space (origin at the bottom left).
     static func pageSpace(_ rect: CGRect, on page: PDFPage) -> CGRect {
         let bounds = page.bounds(for: .mediaBox)
         return CGRect(x: rect.minX + bounds.minX, y: bounds.maxY - rect.maxY, width: rect.width, height: rect.height)
     }
 
-    // MARK: - Cards
-
-    /// Makes one card per note, in `set`: by default the portion on the front and the
-    /// writing on the back; `swapped` turns that around. Each note remembers its card.
-    @discardableResult
-    static func makeCards(from notes: [PDFNote], in set: ProblemSet, swapped: Bool,
-                          context: ModelContext) throws -> [Problem] {
-        var next = (set.problems.map(\.sortIndex).max() ?? -1) + 1
-        var cards: [Problem] = []
-        for note in notes {
-            let portionText = note.isTextSelection ? escaped(note.quotedText) : ""
-            let portionImage = note.isTextSelection && !note.quotedText.isEmpty ? nil : note.snapshot
-            let writing = note.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let writingInk = note.drawing.flatMap { $0.strokes.isEmpty ? nil : $0.dataRepresentation() }
-
-            let card = Problem(front: swapped ? writing : portionText,
-                               back: swapped ? portionText : writing, sortIndex: next)
-            next += 1
-            if swapped {
-                card.frontInk = writingInk
-                card.backImage = portionImage
-            } else {
-                card.frontImage = portionImage
-                card.backInk = writingInk
-            }
-            if !swapped, let answer = answer(in: writing) {
-                card.answers = [AcceptedAnswer(latex: answer)]
-            }
-            card.sourcePDFNoteID = note.id
-            card.set = set
-            context.insert(card)
-            note.cardID = card.id
-            note.updatedAt = .now
-            cards.append(card)
-        }
-        set.updatedAt = .now
-        try context.save()
-        Log.persistence.info("Made \(cards.count) cards from PDF notes")
-        return cards
+    /// `rect` in PDFKit page space as page points from the page's top left.
+    static func topLeft(_ rect: CGRect, on page: PDFPage) -> CGRect {
+        let bounds = page.bounds(for: .mediaBox)
+        return CGRect(x: rect.minX - bounds.minX, y: bounds.maxY - rect.maxY, width: rect.width, height: rect.height)
     }
 
-    /// The LaTeX of a note that is just math (`$$…$$` or `$…$`, as Write Math enters it), to
-    /// check written answers against. Nil for prose, mixed text, or several pieces of math.
-    static func answer(in writing: String) -> String? {
-        let text = writing.trimmingCharacters(in: .whitespacesAndNewlines)
-        for fence in ["$$", "$"] where text.hasPrefix(fence) && text.hasSuffix(fence) && text.count > 2 * fence.count {
-            let inner = text.dropFirst(fence.count).dropLast(fence.count).trimmingCharacters(in: .whitespacesAndNewlines)
-            return inner.isEmpty || inner.contains("$") ? nil : inner
-        }
-        return nil
-    }
-
-    /// Printed text as card text: a `$` would otherwise start math.
-    static func escaped(_ text: String) -> String {
-        text.replacingOccurrences(of: "$", with: "\\$")
+    /// The printed text inside `rect` (PDFKit page space) as card text; empty when the
+    /// page has no text there (a figure, a scan).
+    static func text(in rect: CGRect, on page: PDFPage) -> String {
+        CardText.printed(page.selection(for: rect)?.string ?? "")
     }
 }

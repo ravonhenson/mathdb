@@ -10,7 +10,8 @@ import SwiftUI
 ///
 /// Keyboard: Space shows the answer, 1–4 rate, ⌘Z undoes the last rating.
 struct StudyView: View {
-    let set: ProblemSet
+    let sets: [ProblemSet]
+    let title: String
     let context: ModelContext
     /// Made once when the view appears, not in `init`: the parent re-renders often and
     /// each init would otherwise build a throwaway session.
@@ -18,13 +19,20 @@ struct StudyView: View {
     @Environment(\.dismiss) private var dismiss
 
     init(set: ProblemSet, context: ModelContext) {
-        self.set = set
+        self.init(sets: [set], title: set.title, context: context)
+    }
+
+    /// Everything due in `sets`, mixed.
+    init(sets: [ProblemSet], title: String, context: ModelContext) {
+        self.sets = sets
+        self.title = title
         self.context = context
     }
 
     /// Shows a session made elsewhere (scenarios).
     init(session: StudySession, context: ModelContext) {
-        self.set = session.set
+        self.sets = session.sets
+        self.title = session.title
         self.context = context
         _session = State(initialValue: session)
     }
@@ -38,7 +46,7 @@ struct StudyView: View {
             }
         }
         .onAppear {
-            if session == nil { session = StudySession(set: set, context: context) }
+            if session == nil { session = StudySession(sets: sets, title: title, context: context) }
         }
         .onDisappear { session?.end() }
     }
@@ -62,7 +70,7 @@ private struct StudyContentView: View {
                     finished
                 }
             }
-            .navigationTitle(session.set.title)
+            .navigationTitle(session.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -117,14 +125,19 @@ private struct StudyCardView: View {
     @State private var facesHeight: CGFloat = 0
     @State private var tool = PageTool.pen
     @State private var canvasController = PageCanvasController()
-    @State private var answerController = PageCanvasController()
-    /// While on, tapping a line marks it as the answer instead of switching its kind.
-    @State private var isMarkingAnswer = false
+    /// The place in a PDF shown over study (Show in PDF).
+    @State private var shownSource: PDFSource?
     @AppStorage(AppSettings.Key.notesShowsDetectedLines) private var showsDetectedLines = true
 
     var body: some View {
         @Bindable var session = session
-        GeometryReader { geometry in
+        studyLayout
+            .sheet(item: $shownSource) { PDFSourceSheet(source: $0) }
+    }
+
+    private var studyLayout: some View {
+        @Bindable var session = session
+        return GeometryReader { geometry in
             VStack(spacing: 0) {
                 ScrollView {
                     faces
@@ -146,17 +159,28 @@ private struct StudyCardView: View {
 
     private var faces: some View {
         VStack(spacing: 16) {
+            if session.sets.count > 1, let title = card.set?.title {
+                Label(title, systemImage: "rectangle.stack")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             CardSurface {
-                CardFaceView(text: card.front, ink: card.frontInk, image: card.frontImage)
+                CardFaceView(text: card.front, ink: card.frontInk)
             }
             if session.phase == .answer {
                 if !card.back.isEmpty || card.backInk != nil {
                     CardSurface {
-                        CardFaceView(text: card.back, ink: card.backInk, image: card.backImage)
+                        CardFaceView(text: card.back, ink: card.backInk)
                     }
                 }
                 if let check = session.check {
                     AnswerCheckView(check: check, accepted: card.answers.map(\.latex))
+                }
+                if let source = card.pdfSource {
+                    Button("Show in PDF", systemImage: "doc.richtext") { shownSource = source }
+                        .buttonStyle(.glass)
+                        .scenarioControl("Show in PDF") { shownSource = source }
                 }
             }
         }
@@ -170,14 +194,8 @@ private struct StudyCardView: View {
             Divider()
             PageCanvasView(drawing: $page.drawing, tool: tool, controller: canvasController,
                            page: page.page, lines: page.lines, showsLines: showsDetectedLines,
-                           highlights: answerHighlight,
                            onTapLine: { line, point in
-                               if isMarkingAnswer {
-                                   session.toggleAnswerMark(line)
-                                   isMarkingAnswer = false
-                               } else {
-                                   page.toggleKind(of: line, at: point, undoManager: canvasController.undoManager)
-                               }
+                               page.toggleKind(of: line, at: point, undoManager: canvasController.undoManager)
                            },
                            onSwitchTool: { tool = tool == .pen ? .eraser : .pen },
                            onVisibleRectChange: { page.visibleRect = $0 })
@@ -186,9 +204,9 @@ private struct StudyCardView: View {
                 .background(Color(white: 0.86))
                 .overlay(alignment: .topLeading) {
                     if let hint = pageHint {
-                        Label(hint, systemImage: isMarkingAnswer ? "scope" : "pencil.and.scribble")
+                        Label(hint, systemImage: "pencil.and.scribble")
                             .font(.callout)
-                            .foregroundStyle(isMarkingAnswer ? Color.blue : Color.secondary)
+                            .foregroundStyle(.secondary)
                             .padding(8)
                             .background(.regularMaterial, in: .rect(cornerRadius: 8))
                             .padding(8)
@@ -200,76 +218,16 @@ private struct StudyCardView: View {
                 .task(id: session.cardGeneration) {
                     canvasController.removeAllActions()
                     tool = .pen
-                    isMarkingAnswer = false
                     await page.start()
                 }
-            if let answerPage = session.answerPage {
-                Divider()
-                answerBox(answerPage)
-            }
         }
-    }
-
-    /// The marked answer line, drawn blue and titled "Answer".
-    private var answerHighlight: [LineHighlight] {
-        guard session.answerSource == .selectedLine, let stroke = session.markedAnswerStroke else { return [] }
-        return [LineHighlight(stroke: stroke, tint: .systemBlue, title: "Answer")]
     }
 
     /// What to tell the user on the page, if anything.
     private var pageHint: String? {
-        if isMarkingAnswer { return "Tap the line that is your answer." }
-        let empty = session.page.drawing.strokes.isEmpty
-        guard session.checksAnswer, session.phase == .question else {
-            return empty ? "Work it out here" : nil
-        }
-        switch session.answerSource {
-        case .answerBox:
-            return empty ? "Work it out here, then write your answer in the box below." : nil
-        case .lastLine:
-            return empty ? "Work it out here. Your last line is checked as the answer." : nil
-        case .selectedLine:
-            if empty { return "Work it out here, then tap the target and your answer line." }
-            return session.markedAnswerLine == nil ? "Tap the target, then the line that is your answer." : nil
-        }
-    }
-
-    /// The separate box the answer is written in (`AnswerSource.answerBox`).
-    private func answerBox(_ answerPage: NoteEditorModel) -> some View {
-        @Bindable var answerPage = answerPage
-        return VStack(spacing: 0) {
-            HStack {
-                Label("Answer", systemImage: "checkmark.rectangle")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.blue)
-                Spacer()
-                Button("Undo", systemImage: "arrow.uturn.backward") { answerController.undo() }
-                    .disabled(!answerController.canUndo)
-                Button("Clear", systemImage: "trash") {
-                    answerPage.clear()
-                    answerController.removeAllActions()
-                }
-                .disabled(answerPage.drawing.strokes.isEmpty)
-            }
-            .labelStyle(.titleAndIcon)
-            .buttonStyle(.borderless)
-            .padding(.horizontal)
-            .padding(.vertical, 6)
-            .background(Color.blue.opacity(0.08))
-            PageCanvasView(drawing: $answerPage.drawing, tool: .pen, controller: answerController,
-                           page: answerPage.page, lines: answerPage.lines, showsLines: showsDetectedLines,
-                           onTapLine: { answerPage.toggleKind(of: $0, at: $1, undoManager: answerController.undoManager) },
-                           onVisibleRectChange: { answerPage.visibleRect = $0 })
-                .id("answer-\(session.cardGeneration)-\(answerPage.canvasID)")
-                .frame(height: 170)
-                .overlay(Rectangle().stroke(Color.blue.opacity(0.5), lineWidth: 2).allowsHitTesting(false))
-                .disabled(session.phase == .answer)
-                .onChange(of: answerPage.drawing) { session.inkDidChange() }
-                .task(id: session.cardGeneration) {
-                    answerController.removeAllActions()
-                    await answerPage.start()
-                }
-        }
+        guard session.page.drawing.strokes.isEmpty else { return nil }
+        return session.checksAnswer && session.phase == .question
+            ? "Work it out here, and circle your answer." : "Work it out here"
     }
 
     /// Undo, redo, eraser, and pen mode for the page, as in the note editor.
@@ -284,16 +242,6 @@ private struct StudyCardView: View {
                 Label("Eraser", systemImage: "eraser")
             }
             .toggleStyle(.button)
-            if session.checksAnswer && session.answerSource == .selectedLine {
-                Toggle(isOn: $isMarkingAnswer) {
-                    Label("Mark Answer Line", systemImage: "scope")
-                }
-                .toggleStyle(.button)
-                .disabled(page.lines.isEmpty)
-                .scenarioControl("Mark Answer Line", enabled: !page.lines.isEmpty, selected: isMarkingAnswer) {
-                    isMarkingAnswer.toggle()
-                }
-            }
             Spacer()
             if page.isRecognizing {
                 ProgressView().controlSize(.small)
@@ -302,13 +250,7 @@ private struct StudyCardView: View {
                 Label("Line Boxes", systemImage: "rectangle.dashed")
             }
             .toggleStyle(.button)
-            Picker("Pen Mode", selection: $page.penMode) {
-                ForEach(InkMode.allCases) { mode in
-                    Label(mode.title, systemImage: mode.systemImage).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .fixedSize()
+            PenModePicker(mode: $page.penMode)
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
@@ -347,7 +289,9 @@ private struct StudyCardView: View {
     }
 }
 
-/// The four rating buttons, each with when the card would come back.
+/// The four rating buttons, each with when the card would come back. The suggested one
+/// stands out, or Good when there's no suggestion: Again and Good are the usual two;
+/// Hard is for remembered with difficulty, never for forgot.
 private struct RatingBar: View {
     let outcomes: [Rating: Scheduler.Outcome]
     let suggestion: Rating?
@@ -374,7 +318,7 @@ private struct RatingBar: View {
                     .frame(maxWidth: .infinity)
                 }
                 .tint(rating.color)
-                .buttonStyle(rating == suggestion ? AnyPrimitiveButtonStyle(.glassProminent) : AnyPrimitiveButtonStyle(.glass))
+                .buttonStyle(rating == (suggestion ?? .good) ? AnyPrimitiveButtonStyle(.glassProminent) : AnyPrimitiveButtonStyle(.glass))
                 .controlSize(.large)
                 .keyboardShortcut(KeyEquivalent(Character("\(rating.rawValue)")), modifiers: [])
                 .scenarioControl("Rate \(rating.title)") { rate(rating) }
@@ -433,27 +377,34 @@ private struct AnswerCheckView: View {
     }
 }
 
-/// New, learning, and review counts, colored as on the set list; the current card's
-/// kind is underlined.
+/// What's left: new, learning, and to review, each with its word, so the colors
+/// needn't be remembered; the current card's kind is the one highlighted.
 struct StudyCountsView: View {
     let counts: StudyQueue.Counts
     var current: CardSchedule.Phase? = nil
 
     var body: some View {
-        HStack(spacing: 10) {
-            count(counts.new, .blue, isCurrent: current == .new)
-            count(counts.learning, .red, isCurrent: current == .learning || current == .relearning)
-            count(counts.review, .green, isCurrent: current == .review)
+        HStack(spacing: 6) {
+            count(counts.new, "New", .blue, isCurrent: current == .new)
+            count(counts.learning, "Learning", .red, isCurrent: current == .learning || current == .relearning)
+            count(counts.review, "To Review", .green, isCurrent: current == .review)
         }
-        .font(.headline.monospacedDigit())
+        .font(.subheadline)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(counts.new) new, \(counts.learning) learning, \(counts.review) to review")
     }
 
-    private func count(_ value: Int, _ color: Color, isCurrent: Bool) -> some View {
-        Text("\(value)")
-            .foregroundStyle(value == 0 ? Color.secondary : color)
-            .underline(isCurrent)
+    private func count(_ value: Int, _ title: String, _ color: Color, isCurrent: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text("\(value)")
+                .font(.subheadline.bold().monospacedDigit())
+                .foregroundStyle(value == 0 ? Color.secondary : color)
+            Text(title)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(isCurrent ? color.opacity(0.14) : .clear, in: .capsule)
     }
 }
 

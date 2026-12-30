@@ -1,0 +1,45 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		A1000000000000000000000A /* TouchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000B; };
+		A1000000000000000000000B /* TouchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchTests.swift; sourceTree = "<group>"; };
+		A1000000000000000000000C /* Touch.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Touch.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000010 = {isa = PBXGroup; children = (A10000000000000000000011, A10000000000000000000012); sourceTree = "<group>"; };
+		A10000000000000000000011 /* Touch */ = {isa = PBXGroup; children = (A1000000000000000000000B); path = Touch; sourceTree = "<group>"; };
+		A10000000000000000000012 /* Products */ = {isa = PBXGroup; children = (A1000000000000000000000C); name = Products; sourceTree = "<group>"; };
+		A10000000000000000000020 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000A); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000030 /* Touch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000050;
+			buildPhases = (A10000000000000000000020);
+			buildRules = ();
+			dependencies = ();
+			name = Touch;
+			productName = Touch;
+			productReference = A1000000000000000000000C;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		A10000000000000000000040 /* Project */ = {
+			isa = PBXProject;
+			buildConfigurationList = A10000000000000000000060;
+			compatibilityVersion = "Xcode 14.0";
+			mainGroup = A10000000000000000000010;
+			productRefGroup = A10000000000000000000012;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A10000000000000000000030);
+		};
+		A10000000000000000000051 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+			CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = com.ravonhenson.mathdb.touch;
+			PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; IPHONEOS_DEPLOYMENT_TARGET = 26.0; SDKROOT = iphoneos;
+			DEVELOPMENT_TEAM = "$(TEAM)";
+		}; name = Debug; };
+		A10000000000000000000050 = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000051); defaultConfigurationName = Debug; };
+		A10000000000000000000061 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 26.0; }; name = Debug; };
+		A10000000000000000000060 = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000061); defaultConfigurationName = Debug; };
+	};
+	rootObject = A10000000000000000000040;
+}

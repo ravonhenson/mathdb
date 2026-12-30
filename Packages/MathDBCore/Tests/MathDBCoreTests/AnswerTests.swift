@@ -72,7 +72,7 @@ struct CardTextTests {
     @Test func roundTripsThroughDocumentParts() {
         let text = "Let $x>0$, then\n$$x^2>0$$"
         #expect(CardText.text(from: CardText.parts(text)) == text)
-        #expect(CardText.summary(text) == "Let x>0, then  x^2>0")
+        #expect(CardText.summary(text) == "Let x>0, then  x²>0")
     }
 
     @Test func unclosedDollarIsText() {
@@ -116,5 +116,52 @@ struct AnswerPieceTests {
     @Test func finalAnswerOfWork() {
         #expect(AnswerChecker.finalAnswers(of: "3x^2").isEmpty)
         #expect(AnswerChecker.finalAnswers(of: #"2x = 8 \implies x = 4"#) == ["x=4", "4"])
+    }
+}
+
+
+@Suite("Building cards")
+struct CardBuildingTests {
+    @Test func answerIsJustMath() {
+        #expect(CardText.answer(in: "$$3x^{2}$$") == "3x^{2}")
+        #expect(CardText.answer(in: " $x$ ") == "x")
+        #expect(CardText.answer(in: "a quadratic $x^2$") == nil)
+        #expect(CardText.answer(in: "$a$ and $b$") == nil)
+        #expect(CardText.answer(in: "$$a$$ $$b$$") == nil)
+        #expect(CardText.answer(in: "$$ $$") == nil)
+        #expect(CardText.answer(in: "") == nil)
+    }
+
+    @Test func printedMathIsToldFromProse() {
+        #expect(CardText.looksLikeMath(""))                         // no text layer
+        #expect(CardText.looksLikeMath("f(x)=x2+3x"))               // lost superscript
+        #expect(CardText.looksLikeMath("∫ 1 0 x dx"))
+        #expect(CardText.looksLikeMath("lim sin x / x"))
+        #expect(CardText.looksLikeMath("α + β"))
+        #expect(CardText.looksLikeMath("3x"))
+        #expect(!CardText.looksLikeMath("A limit describes the value a function approaches."))
+        #expect(!CardText.looksLikeMath("The derivative of x2 is computed by the power rule"))
+        #expect(!CardText.looksLikeMath("Theorem"))
+        #expect(!CardText.looksLikeMath("Chapter Two"))
+    }
+
+    @Test func readMathIsDisplayMath() {
+        #expect(CardText.displayMath(" x^{2} ") == "$$x^{2}$$")
+        #expect(CardText.displayMath("") == "")
+        #expect(CardText.answer(in: CardText.displayMath("3x")) == "3x")
+    }
+
+    @Test func printedTextBecomesOneParagraph() {
+        #expect(CardText.printed("A limit describes\nthe value  a function ap-\nproaches.")
+                == "A limit describes the value a function approaches.")
+        #expect(CardText.printed("It costs $5.") == "It costs \\$5.")
+        #expect(CardText.printed("well-\nKnown") == "well- Known")
+        #expect(CardText.printed("  \n ") == "")
+    }
+
+    @Test func appendingKeepsPiecesApart() {
+        #expect(CardText.appending("b", to: "a") == "a\nb")
+        #expect(CardText.appending("b", to: "  ") == "b")
+        #expect(CardText.appending("  ", to: "a") == "a")
     }
 }

@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import MathDBCore
+import PencilKit
 import SwiftData
 import SwiftUI
 
@@ -8,7 +9,7 @@ import SwiftUI
 ///
 /// Launch with `-uiScenario <name>` (see `tools/run_scenarios.sh`). The app opens an
 /// in-memory store (your data is untouched), makes a one-card set, writes fixture ink
-/// (`TestInk`) on the page and in the answer box, marks a line if asked, taps Show
+/// (`TestInk`) on the page, circles a line if asked, taps Show
 /// Answer, and prints to the console:
 ///
 ///     SCENARIO RESULT <name> PASS|FAIL expected=<…> got=<…>
@@ -16,29 +17,24 @@ import SwiftUI
 ///
 /// then quits a few seconds later.
 enum StudyScenario: String, CaseIterable {
-    case boxCorrect = "box-correct"
-    case boxBare = "box-bare"
-    case boxWrong = "box-wrong"
-    case boxEmpty = "box-empty"
     case lastCorrect = "last-correct"
     case lastWrong = "last-wrong"
     case lastChain = "last-chain"
     case lastChainWrong = "last-chain-wrong"
-    case selectCorrect = "select-correct"
-    case selectNone = "select-none"
+    case circleEarlier = "circle-earlier"
+    case circleWrong = "circle-wrong"
+    case blank = "blank"
 
     enum Outcome: String {
         case correct, incorrect, notAnswered = "not-answered"
     }
 
     struct Script {
-        var source: AnswerSource
         var front: String
         var accepted: [String]
         var page: [String]
-        var answerBox: [String] = []
-        /// The page line (in reading order) to mark as the answer.
-        var markLine: Int? = nil
+        /// The page line to circle as the answer; none, and the last line is checked.
+        var circle: Int? = nil
         var expect: Outcome
     }
 
@@ -46,36 +42,27 @@ enum StudyScenario: String, CaseIterable {
         let derivative = "Differentiate $f(x) = x^3$."
         let solve = "Solve for $x$: $2x = 8$."
         switch self {
-        case .boxCorrect:
-            return Script(source: .answerBox, front: derivative, accepted: ["3x^2"],
-                          page: ["f(x)=x^3"], answerBox: ["f'(x)=3x^2"], expect: .correct)
-        case .boxBare:
-            return Script(source: .answerBox, front: derivative, accepted: ["3x^2"],
-                          page: ["f(x)=x^3"], answerBox: ["3x^2"], expect: .correct)
-        case .boxWrong:
-            return Script(source: .answerBox, front: derivative, accepted: ["3x^2"],
-                          page: ["f(x)=x^3"], answerBox: ["3x"], expect: .incorrect)
-        case .boxEmpty:
-            return Script(source: .answerBox, front: derivative, accepted: ["3x^2"],
-                          page: ["f(x)=x^3", "f'(x)=3x^2"], expect: .notAnswered)
         case .lastCorrect:
-            return Script(source: .lastLine, front: derivative, accepted: ["3x^2"],
+            return Script(front: derivative, accepted: ["3x^2"],
                           page: ["f(x)=x^3", "f'(x)=3x^2"], expect: .correct)
         case .lastWrong:
-            return Script(source: .lastLine, front: derivative, accepted: ["3x^2"],
+            return Script(front: derivative, accepted: ["3x^2"],
                           page: ["f'(x)=3x^2", "3x"], expect: .incorrect)
         case .lastChain:
-            return Script(source: .lastLine, front: solve, accepted: ["4"],
+            return Script(front: solve, accepted: ["4"],
                           page: ["2x=8", "x=4"], expect: .correct)
         case .lastChainWrong:
-            return Script(source: .lastLine, front: solve, accepted: ["4"],
+            return Script(front: solve, accepted: ["4"],
                           page: ["2x=8", "x=5"], expect: .incorrect)
-        case .selectCorrect:
-            return Script(source: .selectedLine, front: derivative, accepted: ["3x^2"],
-                          page: ["f'(x)=3x^2", "3x"], markLine: 0, expect: .correct)
-        case .selectNone:
-            return Script(source: .selectedLine, front: derivative, accepted: ["3x^2"],
-                          page: ["f'(x)=3x^2"], expect: .notAnswered)
+        case .circleEarlier:
+            // Circling beats the last line.
+            return Script(front: derivative, accepted: ["3x^2"],
+                          page: ["f'(x)=3x^2", "3x"], circle: 0, expect: .correct)
+        case .circleWrong:
+            return Script(front: derivative, accepted: ["3x^2"],
+                          page: ["f'(x)=3x^2", "3x"], circle: 1, expect: .incorrect)
+        case .blank:
+            return Script(front: derivative, accepted: ["3x^2"], page: [], expect: .notAnswered)
         }
     }
 
@@ -125,25 +112,16 @@ struct StudyScenarioHost: View {
             context.insert(card)
             try context.save()
 
-            let session = StudySession(set: set, context: context, answerSource: script.source)
+            let session = StudySession(set: set, context: context)
             // Write before the canvases exist, so they open showing the ink.
-            session.page.drawing = TestInk.drawing(script.page)
-            if !script.answerBox.isEmpty {
-                if let box = session.answerPage {
-                    box.drawing = TestInk.drawing(script.answerBox, top: 70)
-                } else {
-                    print("SCENARIO ERROR \(scenario.rawValue) has no answer box")
-                }
+            var drawing = TestInk.drawing(script.page)
+            if let index = script.circle {
+                // Each line is written 90 points under the last, from y = 110.
+                let line = TestInk.drawing([script.page[index]], top: 110 + CGFloat(index) * 90)
+                drawing.strokes.append(TestInk.loop(around: line.bounds))
             }
-            if let index = script.markLine {
-                let lines = session.page.lines
-                if lines.indices.contains(index) {
-                    session.toggleAnswerMark(lines[index])
-                } else {
-                    print("SCENARIO ERROR \(scenario.rawValue) page has \(lines.count) lines, can't mark \(index)")
-                }
-            }
-            print("SCENARIO LINES \(scenario.rawValue) page=\(session.page.lines.count) box=\(session.answerPage?.lines.count ?? -1) marked=\(session.markedAnswerLine.map { "\($0.id)" } ?? "none")")
+            session.page.drawing = drawing
+            print("SCENARIO LINES \(scenario.rawValue) page=\(session.page.lines.count) circled=\(session.circledAnswer?.enclosed.count ?? 0)")
             self.container = container
             self.session = session
 

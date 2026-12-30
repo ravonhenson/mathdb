@@ -184,25 +184,19 @@ private struct NotePageView: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             // What new strokes are written as.
-            Picker("Pen Mode", selection: $session.penMode) {
-                ForEach(InkMode.allCases) { mode in
-                    Label(mode.title, systemImage: mode.systemImage).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .fixedSize()
+            PenModePicker(mode: $session.penMode)
         }
         ToolbarItem(placement: .topBarTrailing) {
             Toggle(isOn: Binding(get: { cardMaker != nil },
-                                 set: { cardMaker = $0 ? NoteCardMaker() : nil })) {
-                Label("Make Cards", systemImage: "rectangle.stack.badge.plus")
+                                 set: { cardMaker = $0 ? NoteCardMaker(folder: session.note.folder) : nil })) {
+                Text("Make Cards")
             }
             .toggleStyle(.button)
             .disabled(session.lines.isEmpty && cardMaker == nil)
             .help("Tap lines to make flashcards from them")
             .scenarioControl("Make Cards", enabled: !(session.lines.isEmpty && cardMaker == nil),
                              selected: cardMaker != nil) {
-                cardMaker = cardMaker == nil ? NoteCardMaker() : nil
+                cardMaker = cardMaker == nil ? NoteCardMaker(folder: session.note.folder) : nil
             }
         }
         ToolbarItem(placement: .topBarTrailing) {

@@ -21,6 +21,8 @@ final class Note {
     /// The pen mode last used in this note (an `InkMode` raw value), so each note
     /// reopens in the mode you were writing in, and a new note starts in Auto.
     var penModeRaw: String = InkMode.auto.rawValue
+    /// The folder it's in, if any (`Folder`).
+    var folder: Folder?
 
     init(title: String = "", drawing: PKDrawing = PKDrawing()) {
         self.title = title

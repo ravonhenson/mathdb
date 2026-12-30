@@ -17,7 +17,7 @@ struct ContentView: View {
             Tab("Notes", systemImage: "note.text", value: .notes) {
                 NotesView()
             }
-            Tab("Sets", systemImage: "square.stack.3d.up", value: .sets) {
+            Tab("Study", systemImage: "rectangle.stack", value: .sets) {
                 SetsView()
             }
             Tab("Settings", systemImage: "gearshape", value: .settings) {
@@ -26,7 +26,7 @@ struct ContentView: View {
         }
         .environment(navigation)
         .scenarioControl("Notes", selected: selection == .notes) { selection = .notes }
-        .scenarioControl("Sets", selected: selection == .sets) { selection = .sets }
+        .scenarioControl("Study", selected: selection == .sets) { selection = .sets }
         .scenarioControl("Settings", selected: selection == .settings) { selection = .settings }
         .onChange(of: navigation.requestedTab) { _, tab in
             guard let tab else { return }

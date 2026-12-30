@@ -51,6 +51,10 @@ struct PageCanvasView: UIViewRepresentable {
         canvas.tool = tool.pencilKitTool
         // mathdb is Apple Pencil only, in every build: fingers scroll and move lines, they never draw.
         canvas.drawingPolicy = .pencilOnly
+        #if DEBUG
+        // Touch tests on the simulator draw with a finger standing in for the Pencil.
+        if ProcessInfo.processInfo.arguments.contains("-fingerIsPencil") { canvas.drawingPolicy = .anyInput }
+        #endif
         controller.canvas = canvas
         return canvas
     }

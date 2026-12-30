@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Copy to MyApp/MathServer.plist (git-ignored) and fill in. Without it, circles read as text only. -->
+<plist version="1.0">
+<dict>
+	<key>URL</key>
+	<string>https://&lt;service&gt;.ecs.us-east-2.on.aws</string>
+	<key>APIKey</key>
+	<string>&lt;one of the server's MATHDB_API_KEYS&gt;</string>
+</dict>
+</plist>

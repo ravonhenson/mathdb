@@ -71,10 +71,10 @@ public enum CardText {
                 NoteDocument.joinInlines(inlines.map { inline in
                     switch inline {
                     case .text(let text): text
-                    case .math(let latex): latex
+                    case .math(let latex): ReadableMath.text(latex)
                     }
                 })
-            case .equations(let rows): rows.joined(separator: "  ")
+            case .equations(let rows): rows.map(ReadableMath.text).joined(separator: "  ")
             default: nil
             }
         }.joined(separator: "  ")
@@ -125,5 +125,75 @@ public enum CardText {
                 parts.append(.equations([row]))
             }
         }
+    }
+
+    // MARK: Building cards
+
+    /// The LaTeX of a face that is just one piece of math (`$$…$$` or `$…$`, as Write
+    /// Math enters it), to check written answers against. Nil for prose, mixed text, or
+    /// several pieces of math.
+    public static func answer(in text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for fence in ["$$", "$"] where trimmed.hasPrefix(fence) && trimmed.hasSuffix(fence)
+            && trimmed.count > 2 * fence.count {
+            let inner = trimmed.dropFirst(fence.count).dropLast(fence.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            return inner.isEmpty || inner.contains("$") ? nil : inner
+        }
+        return nil
+    }
+
+    /// Text taken from a printed page, as face text: lines joined into one paragraph
+    /// (words hyphenated across a line break rejoined), spaces collapsed, and `$`
+    /// escaped so it can't start math.
+    public static func printed(_ text: String) -> String {
+        var joined = ""
+        for line in text.split(whereSeparator: \.isNewline) {
+            let piece = line.trimmingCharacters(in: .whitespaces)
+            guard !piece.isEmpty else { continue }
+            if joined.last == "-", let first = piece.first, first.isLowercase,
+               joined.dropLast().last?.isLetter == true {
+                joined.removeLast()
+            } else if !joined.isEmpty {
+                joined.append(" ")
+            }
+            joined.append(piece)
+        }
+        let collapsed = joined.split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
+        return collapsed.replacingOccurrences(of: "$", with: "\\$")
+    }
+
+    /// Whether text taken from a printed page is (mostly) math, so its picture should be
+    /// read as LaTeX: there's no text at all (math drawn as shapes, or a scan), or it has
+    /// math symbols and fewer than three words. Prose that mentions math stays text.
+    public static func looksLikeMath(_ printed: String) -> Bool {
+        let text = printed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return true }
+        let functions: Set<String> = ["sin", "cos", "tan", "cot", "sec", "csc", "log", "exp",
+                                      "lim", "max", "min", "det", "arg", "sup", "inf", "mod"]
+        let words = text.split(whereSeparator: { !$0.isLetter })
+            .filter { $0.count >= 3 && !functions.contains($0.lowercased()) && $0.allSatisfy(\.isASCII) }
+        if words.count >= 3 { return false }
+        let symbols = Set("=+−-^×÷·√∫∑∏≤≥≠≈∞±∂∇→′/<>|")
+        if text.contains(where: { symbols.contains($0) }) { return true }
+        if text.unicodeScalars.contains(where: { (0x0391...0x03C9).contains($0.value) }) { return true }
+        // A number against a letter: 2x, x2 (a lost superscript).
+        let characters = Array(text)
+        return zip(characters, characters.dropFirst()).contains { a, b in
+            (a.isNumber && b.isLetter) || (a.isLetter && b.isNumber)
+        }
+    }
+
+    /// LaTeX read from a picture, as face text: display math.
+    public static func displayMath(_ latex: String) -> String {
+        let inner = latex.trimmingCharacters(in: .whitespacesAndNewlines)
+        return inner.isEmpty ? "" : "$$\(inner)$$"
+    }
+
+    /// `addition` added to a face: on a new line, so each piece stays its own paragraph.
+    public static func appending(_ addition: String, to text: String) -> String {
+        let piece = addition.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !piece.isEmpty else { return text }
+        return current.isEmpty ? piece : current + "\n" + piece
     }
 }

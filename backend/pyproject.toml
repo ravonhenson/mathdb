@@ -1,0 +1,44 @@
+[project]
+name = "mathdb-backend"
+version = "0.1.0"
+description = "mathdb's server: reads pictures of math into LaTeX."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic-settings>=2.6",
+    "python-multipart>=0.0.20",
+    "pillow>=11",
+    "numpy>=1.26",
+    "quickjs>=1.19.4",
+    "google-genai>=3.12.0",
+    "boto3>=1.45.9",
+]
+
+[project.optional-dependencies]
+# The model. Heavy (PyTorch, transformers); tests don't need it.
+model = ["texteller==1.0.2", "torch>=2.6", "torchvision>=0.21"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "httpx>=0.28",
+    "matplotlib>=3.11.2",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+# The server has no GPU: on Linux, take PyTorch's CPU-only wheels (the default ones
+# bundle CUDA, about 4 GB). macOS wheels are CPU/MPS already.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]

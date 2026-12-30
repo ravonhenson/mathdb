@@ -63,6 +63,30 @@ public struct StudyQueue: Sendable {
             .prefix(max(0, settings.newCardsPerDay - newDoneToday)))
     }
 
+    /// Several sets' queues as one session, each set's daily limits already applied:
+    /// learning and reviews by when they're due, and new cards taking turns by their
+    /// place in their sets, so the sets are mixed (interleaved), not studied one after
+    /// another.
+    public static func combined(_ queues: [StudyQueue]) -> StudyQueue {
+        guard var result = queues.first else {
+            return StudyQueue(cards: [], settings: .default, now: .now)
+        }
+        guard queues.count > 1 else { return result }
+        result.learning = queues.flatMap(\.learning).sorted { $0.schedule.due < $1.schedule.due }
+        let today = result.today
+        result.reviews = queues.flatMap(\.reviews).sorted {
+            (today.days(until: $0.schedule.due), $0.order) < (today.days(until: $1.schedule.due), $1.order)
+        }
+        // Each set's new cards in their order, then dealt round-robin.
+        var dealt: [Card] = []
+        let lists = queues.map(\.newCards)
+        for index in 0..<(lists.map(\.count).max() ?? 0) {
+            for list in lists where index < list.count { dealt.append(list[index]) }
+        }
+        result.newCards = dealt
+        return result
+    }
+
     public var counts: Counts {
         let priorityNew = priority.count { $0.schedule.phase == .new }
         let priorityReview = priority.count { $0.schedule.phase == .review }

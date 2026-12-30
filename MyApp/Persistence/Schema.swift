@@ -10,7 +10,7 @@ import SwiftData
 /// 2. Add `MathDBSchemaV2` with the new models and append it to `MathDBMigrationPlan`,
 ///    with a `MigrationStage` describing the change.
 /// Adding a property with a default value (as `Note.penModeRaw` was), adding a model
-/// (`ReviewLog`), or renaming a property with `@Attribute(originalName:)` (as
+/// (`ReviewLog`, `Folder`, with optional `Note.folder` / `PDFItem.folder`), or renaming a property with `@Attribute(originalName:)` (as
 /// `Problem.front` was) are lightweight changes SwiftData handles without a new version.
 /// A new *struct* property must be optional (see `Problem.storedSchedule`): SwiftData
 /// stores a struct's fields as columns and won't fill them in for existing rows, so a
@@ -19,7 +19,7 @@ enum MathDBSchemaV1: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
-        [Note.self, ProblemSet.self, Problem.self, ReviewLog.self, PDFItem.self, PDFNote.self]
+        [Note.self, ProblemSet.self, Problem.self, ReviewLog.self, PDFItem.self, Folder.self]
     }
 }
 

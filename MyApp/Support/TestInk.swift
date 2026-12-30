@@ -50,5 +50,20 @@ enum TestInk {
         }
         return PKDrawing(strokes: strokes)
     }
+
+    /// A hand-drawn circle around `rect`, as you'd circle an answer: an ellipse a little
+    /// bigger than it whose ends don't quite meet.
+    static func loop(around rect: CGRect) -> PKStroke {
+        // An ellipse through the corners of the box around the ink, as a hand does.
+        let box = rect.insetBy(dx: -rect.width * 0.21 - 12, dy: -rect.height * 0.21 - 12)
+        let steps = 48
+        let points = (0...steps).map { i -> PKStrokePoint in
+            let t = Double(i) / Double(steps) * (2 * .pi - 0.25) - .pi / 2
+            let location = CGPoint(x: box.midX + box.width / 2 * cos(t), y: box.midY + box.height / 2 * sin(t))
+            return PKStrokePoint(location: location, timeOffset: Double(i) * 0.012, size: CGSize(width: 2.5, height: 2.5),
+                                 opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+        }
+        return PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: .now))
+    }
 }
 #endif

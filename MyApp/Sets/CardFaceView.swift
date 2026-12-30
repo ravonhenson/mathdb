@@ -8,8 +8,8 @@ struct CardFaceView: View {
     let text: String
     /// `PKDrawing` data.
     var ink: Data?
-    /// A picture (PNG), such as a portion of a PDF.
-    var image: Data? = nil
+    /// Typeset to fit a box this tall (see `DocumentPreviewView.fitHeight`).
+    var fitHeight: CGFloat? = nil
     /// Called after each render with `true` if every equation was valid LaTeX.
     var onRendered: (Bool) -> Void = { _ in }
 
@@ -21,15 +21,8 @@ struct CardFaceView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !document.isEmpty {
-                DocumentPreviewView(document: document, onRendered: onRendered)
-            }
-            if let image, let picture = UIImage(data: image) {
-                Image(uiImage: picture)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: picture.size.width, maxHeight: 360)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel("Card picture")
+                DocumentPreviewView(document: document, fitHeight: fitHeight, isCard: true,
+                                    placeholder: CardText.summary(text), onRendered: onRendered)
             }
             if let inkImage {
                 Image(uiImage: inkImage)

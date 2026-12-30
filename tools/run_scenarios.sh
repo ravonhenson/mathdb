@@ -4,7 +4,7 @@
 # attached, captures a screenshot when it's ready, and reports PASS/FAIL.
 #
 #   tools/run_scenarios.sh                       # all scenarios, first connected iPad
-#   tools/run_scenarios.sh box-correct last-chain
+#   tools/run_scenarios.sh last-correct last-chain
 #   DEVICE=<udid> OUT=/path/to/results tools/run_scenarios.sh
 #   SKIP_BUILD=1 tools/run_scenarios.sh          # reuse the last build (still installs it)
 #
@@ -15,15 +15,16 @@ ROOT=${0:A:h:h}
 BUNDLE=com.ravonhenson.mathdb
 DERIVED=${DERIVED:-$ROOT/build/scenarios}
 OUT=${OUT:-$ROOT/build/scenario-results}
-ALL=(box-correct box-bare box-wrong box-empty last-correct last-wrong last-chain last-chain-wrong select-correct select-none note-to-card
+ALL=(last-correct last-wrong last-chain last-chain-wrong circle-earlier circle-wrong blank note-to-card
      notes-tap-toggles card-enter-exit card-tap-keeps-kind card-faces card-add card-existing-set card-no-handwriting
      card-add-disabled card-writing card-undo card-open-note card-open-deleted-note card-study
      box-whole-line box-part-of-line box-two-lines box-remove box-mix-tools box-leave
-     study-tap-toggles-kind study-mark-keeps-kind
+     study-tap-toggles-kind
      samples-off-saves-nothing samples-consent-cancel samples-fix samples-confirm samples-study-correct
      samples-study-wrong samples-turn-off samples-delete samples-export
-     pdf-import pdf-pages pdf-search pdf-rename-delete pdf-ink pdf-note-box pdf-note-selection pdf-note-tap
-     pdf-notes-view pdf-card-study pdf-write-math)
+     pdf-import pdf-pages pdf-search pdf-rename-delete pdf-ink
+     folders-create-move folders-manage cards-folder-set study-all-due set-detail-pane pdf-card-circle pdf-card-write-math pdf-card-clear pdf-card-selection pdf-card-show-in-pdf
+     pdf-card-read-math)
 SCENARIOS=(${@:-$ALL})
 
 # SIM=<simulator udid> runs on a simulator instead of the iPad (booted if needed).

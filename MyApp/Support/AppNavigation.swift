@@ -10,9 +10,16 @@ final class AppNavigation {
     var requestedTab: ContentView.Destination?
     /// A note to open in Notes; cleared once opened.
     var noteToOpen: UUID?
+    /// A place in a PDF to show in Notes; cleared once opened.
+    var pdfToOpen: PDFSource?
 
     func openNote(_ id: UUID) {
         noteToOpen = id
+        requestedTab = .notes
+    }
+
+    func showInPDF(_ source: PDFSource) {
+        pdfToOpen = source
         requestedTab = .notes
     }
 }

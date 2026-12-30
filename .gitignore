@@ -32,3 +32,6 @@ ml/exports/
 *.pt
 *.ckpt
 *.safetensors
+
+# The app's math server URL and key (see docs/MathServer.example.plist)
+MyApp/MathServer.plist

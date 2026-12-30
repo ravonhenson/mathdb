@@ -9,6 +9,9 @@ enum ScenarioControls {
         var enabled: Bool
         var selected: Bool
         var action: () -> Void
+        /// The view that registered it; only that view's disappearing removes it, so a
+        /// view going away can't take out the same label a new view just registered.
+        var owner: UUID? = nil
     }
 
     #if DEBUG
@@ -21,7 +24,8 @@ enum ScenarioControls {
         entries[label] = entry
     }
 
-    static func remove(_ label: String) {
+    static func remove(_ label: String, owner: UUID? = nil) {
+        guard owner == nil || entries[label]?.owner == owner else { return }
         entries[label] = nil
     }
 
@@ -63,11 +67,12 @@ private struct ScenarioControlModifier: ViewModifier {
     let enabled: Bool
     let selected: Bool
     let action: () -> Void
+    @State private var owner = UUID()
 
     func body(content: Content) -> some View {
         #if DEBUG
-        let _ = ScenarioControls.register(label, .init(enabled: enabled, selected: selected, action: action))
-        content.onDisappear { ScenarioControls.remove(label) }
+        let _ = ScenarioControls.register(label, .init(enabled: enabled, selected: selected, action: action, owner: owner))
+        content.onDisappear { ScenarioControls.remove(label, owner: owner) }
         #else
         content
         #endif

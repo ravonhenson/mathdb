@@ -84,21 +84,5 @@ enum TestPDF {
     static func importPDF(title: String, into context: ModelContext) throws -> PDFItem {
         try PDFStore.importFile(at: file(title: title), into: context)
     }
-
-    /// A note on `pdf` over `rect` (page points, top left) of a page, as the reader makes one.
-    @MainActor
-    @discardableResult
-    static func note(on pdf: PDFItem, page index: Int, rect: CGRect, selection: Bool, text: String,
-                     into context: ModelContext) -> PDFNote {
-        let document = PDFStore.document(for: pdf)!
-        let page = document.page(at: index)!
-        let portion = PDFStore.portion(of: page, in: document, pageRect: PDFStore.pageSpace(rect, on: page),
-                                       isTextSelection: selection)
-        let note = PDFNote(pdf: pdf, pageIndex: index, rect: portion.rect, quotedText: portion.text,
-                           isTextSelection: selection, snapshot: portion.image)
-        note.text = text
-        context.insert(note)
-        return note
-    }
 }
 #endif

@@ -1,79 +1,64 @@
-# PDF reader and PDF notes
+# PDF reader and cards from PDFs
 
-Status: **built**: import, read, write on pages, notes tied to portions, cards from
-notes. Not built: "Open in mathdb" from other apps, exporting a PDF with ink and notes.
+Import a PDF into Notes, read and search it, write on its pages with Apple Pencil, and
+make cards from it without leaving the page. Not built: "Open in mathdb" from other
+apps, exporting a PDF with its ink.
 
 ## Model
 
-- `PDFItem`: an imported PDF. The file is copied to Application Support/`PDFs/<id>.pdf`
-  (`PDFStore`), so it doesn't depend on where it came from. Keeps the title, page
-  count, the last page read, and the ink on each page (`pageInk`: page index →
-  `PKDrawing`, in page points with the origin at the page's top left).
-- `PDFNote`: a note tied to a portion of a page, its own object. The portion is the page,
-  the region (page points, top left), the printed text in it, and a PNG of it;
-  `isTextSelection` says whether it was a text selection or a box. The note is typed
-  text and/or handwriting, and may be empty. `cardID` is the card made from it.
-- `Problem.frontImage` / `backImage`: a picture on a card face (`CardFaceView` shows it).
-  `Problem.sourcePDFNoteID` points back to the note.
-
-All new properties are optional or defaulted, and the two models are new, so stores
-open without a migration.
+- `PDFItem` (SwiftData): title, the copied file's name (`PDFStore.directory`), page
+  count, last page read, and the free ink on its pages (`pageInk`, page points from
+  each page's top left, so it stays put at any zoom).
+- Cards made from a PDF are ordinary `Problem`s with `pdfSource` set: the PDF's id, the
+  page, and the circled part of it. No picture is kept.
+- Deleting a PDF deletes its file and ink. Its cards stay; their source then shows
+  "PDF Not Found".
 
 ## Reader (`PDFReaderController`, `PDFReaderView`)
 
-PDFKit's `PDFView`, continuous vertical scroll, with three tools:
+Tools: **Select** (scroll, select text), **Pen** (write on pages; undoable), **Circle**
+(circle text to put it on the card being made). With "Only Draw with Apple Pencil"
+on, the Pencil circles and a finger scrolls; otherwise one finger circles and two
+scroll. Search, thumbnails, rename, and delete work throughout.
 
-| Tool | What it does |
-|---|---|
-| Select | scroll, select text; a selection shows **Add Note**; tap a tinted portion to open its note |
-| Pen | write with Apple Pencil (fingers scroll); ink is a `PKCanvasView` per page via `PDFPageOverlayViewProvider`, never recognized |
-| Note Box | drag a box (finger or Pencil) over anything, e.g. printed math or a figure; two fingers scroll |
+## Making cards (`CardComposer`, `CardComposerPanel`)
 
-- Page ink is stored in page points and scaled to each overlay when shown. Undo/redo
-  is the reader's own `UndoManager` (Undo and Redo in the toolbar).
-- Noted portions are drawn as highlight annotations added to the in-memory document
-  only (yellow, blue once there's a card); the file is never written.
-- Page indicator, search (case-insensitive, previous/next), thumbnails, rename,
-  delete, and it reopens on the last page.
-- The reader is keyed by its controller: coming back to the tab builds a new
-  controller with its own `PDFView`, and a representable never swaps its view.
+**Make Cards** opens the composer, docked at the bottom over the PDF. The PDF keeps
+scrolling, searching, and taking circles underneath, so one card can collect text from
+several pages. Drag its handle to resize it (up to three quarters of the reader's
+height); it also collapses to one line.
 
-## PDF notes and cards (`PDFNotesView`)
+Each side has a text field (circled or selected PDF text lands here, or type) and a
+small note page to write on: the same reading as a note (Auto/Text/Math pen modes, line
+boxes, tap a line to switch text and math, undo, eraser). The side's card text is the
+field's text, then the page's reading (`CardComposer.cardText`), previewed above the page.
 
-One view for all notes, opened from the reader (filtered to that PDF) or from the
-Notes list (all PDFs). Filter by PDF or show only notes without cards; tap a note to
-open its page; **Select** several and **Make Cards**:
+1. **Front.** Circle, select (Add to Front), type, or write. **Next** moves on (**Skip**
+   if the front is empty).
+2. **Back.** The same. When the back is just one piece of math, that LaTeX becomes the
+   card's accepted answer, so study checks written answers. Prose backs are graded by
+   the user.
+3. **Add Card** (once the pages are read) saves it to the chosen set (or a new set named
+   after the PDF; the choice is remembered) and starts the next card.
 
-- One card per note, into a chosen set (or a new one named after the PDF; the set is
-  remembered, as in card mode).
-- Default: the portion on the front, the note on the back; **Front: Your Note** swaps them.
-- A text selection's portion goes on the card as text (`$` escaped); a box's goes on as
-  its picture, since a box may hold math that extracted text would mangle.
+Circled text comes from the PDF's text layer (`PDFStore.text(in:on:)`, cleaned by
+`CardText.printed`: lines joined, hyphenation undone, `$` escaped). Printed math loses
+its structure there (`x²` comes out as `x2`), so a circle can instead be read as math:
+a picture of it (`PDFStore.png(of:on:)`, 3x) goes to the math server
+(`MathServerClient`, POST /v1/latex; see backend/) and its LaTeX goes on the side as
+`$$…$$`. **Circle:** Auto (math when the text looks like math or there's none:
+`CardText.looksLikeMath`), Text, or Math; remembered. Add Card waits while math is read.
+If the server can't read it, the printed text goes on and the message says why. Without
+`MyApp/MathServer.plist` (git-ignored; see docs/MathServer.example.plist) circles read
+as text only. Settings → Reading Printed Math shows the server and tests the connection.
+
+Marks on the page: orange for what the current card has taken, blue where cards came
+from. In study, **Show in PDF** (after revealing) shows the card's page over study,
+with the circled part highlighted (`PDFSourceSheet`); the card editor's **Open PDF**
+opens the reader there.
 
 ## Tests
 
-Scenarios `pdf-*` (run on a simulator with `SIM=<udid> tools/run_scenarios.sh`, or on
-the iPad), using a generated 5-page PDF (`TestPDF`) with known text in known places:
-import (copied, 5 pages, broken file refused), pages (go to page, remembered across
-tab switches), search, rename and delete (file and notes removed, cards kept, confirm
-first), ink (saved in page points, per page, undo/redo, survives reopening), note box
-(tiny box ignored, cancel makes nothing, text and picture captured, region right,
-marked), note from selection, tapping a mark (edit, Pen doesn't open, delete), the
-notes view (filters, select, make cards both ways, set remembered, jump to page), and
-studying a picture card.
-
-## Math cards: picture front, handwritten back
-
-A PDF card's front is the picture of the boxed portion. Its back is what you write in
-the note. **Write Math** in the note editor reads your handwriting into LaTeX (the same
-handwriting model as the rest of the app) and adds it as `$$…$$`. When a note is
-just one piece of math, making a card also makes that LaTeX the card's accepted answer,
-so study checks written answers against it (`PDFStore.answer(in:)`). Prose, mixed text,
-or a card made with the note on the front isn't checked; you grade those yourself.
-
-Reading *printed* math (the page itself) into LaTeX waits for the backend. An on-device
-prototype with pix2tex (MIT) worked: about 4 s per equation and 58 MB of models. It was
-dropped as too heavy and too inaccurate for the app. A PDF's own text layer can't
-stand in for it, because it loses structure (`x²` comes out as `x2`).
-
-Scenario: `pdf-write-math`.
+`CardText.answer(in:)`, `printed`, and `appending` are unit-tested in MathDBCore.
+Scenarios: `pdf-import`, `pdf-pages`, `pdf-search`, `pdf-rename-delete`, `pdf-ink`,
+`pdf-card-circle`, `pdf-card-write-math`, `pdf-card-selection`, `pdf-card-show-in-pdf`.

@@ -2,8 +2,6 @@ import SwiftData
 import SwiftUI
 
 struct SettingsView: View {
-    @AppStorage(AppSettings.Key.answerSource)
-    private var answerSource = AppSettings.Default.answerSource
     @Environment(\.modelContext) private var modelContext
     @State private var sampleStatus: String?
 
@@ -17,22 +15,49 @@ struct SettingsView: View {
     @State private var isConfirmingDeleteSamples = false
     @State private var exportedSamples: SamplesFile?
     @State private var sampleError: String?
+    @State private var serverStatus: String?
+    @State private var isCheckingServer = false
+
+    /// The server that reads printed math circled on PDFs.
+    private var mathServerSection: some View {
+        Section {
+            if let client = MathServerClient.configured {
+                LabeledContent("Server", value: client.config.url.host() ?? client.config.url.absoluteString)
+                Button {
+                    Task { await checkServer(client) }
+                } label: {
+                    HStack {
+                        Text("Test Connection")
+                        if isCheckingServer { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(isCheckingServer)
+            } else {
+                LabeledContent("Server", value: "Not Set Up")
+            }
+        } header: {
+            Text("Reading Printed Math")
+        } footer: {
+            if let serverStatus {
+                Text(serverStatus)
+            } else {
+                Text("Math circled on a PDF is sent as a picture to the math server and comes back as LaTeX. Only the circled part is sent, and it isn't kept.")
+            }
+        }
+    }
+
+    private func checkServer(_ client: MathServerClient) async {
+        isCheckingServer = true
+        defer { isCheckingServer = false }
+        switch await client.checkReady() {
+        case .success: serverStatus = "Connected. The server is ready."
+        case .failure(let error): serverStatus = error.errorDescription
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Picker("Answer", selection: $answerSource) {
-                        ForEach(AnswerSource.allCases) { source in
-                            Text(source.title).tag(source)
-                        }
-                    }
-                } header: {
-                    Text("Studying")
-                } footer: {
-                    Text("For cards that check answers. \(answerSource.explanation) Only the final answer is graded, e.g. 3x² in f′(x) = 3x².")
-                }
-
                 Section {
                     Picker("Keep Handwriting", selection: $handwritingRetention) {
                         ForEach(HandwritingRetention.allCases) { option in
@@ -46,6 +71,8 @@ struct SettingsView: View {
                 }
 
                 samplesSection
+
+                mathServerSection
 
                 #if DEBUG
                 Section {

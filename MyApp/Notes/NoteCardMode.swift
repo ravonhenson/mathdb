@@ -47,10 +47,15 @@ final class NoteCardMaker {
     var target: CardDraft.Face = .front
     /// Keep the selected handwriting on the card's faces as well as the text.
     var keepsHandwriting = true
-    /// The set cards are added to; `nil` makes a new set named after the note.
+    /// Whether the card checks a written answer against its back (see `CardStrip`).
+    var checksAnswer = false
+
+    /// The set cards are added to; `nil` makes a new one (see `CardDestination`).
     var setID: UUID? {
-        didSet { UserDefaults.standard.set(setID?.uuidString, forKey: Self.lastSetKey) }
+        didSet { CardDestination.remember(setID, folder: folder) }
     }
+    /// The note's folder, whose set cards go to by default.
+    let folder: Folder?
     private(set) var addedCount = 0
     private(set) var lastAddedTo: String?
     /// Line keys of this note's lines that are already on a card.
@@ -63,10 +68,10 @@ final class NoteCardMaker {
     /// Set when a box took no ink, to say so.
     private(set) var emptyBoxDrawn = false
 
-    private static let lastSetKey = "cards.lastSetID"
 
-    init() {
-        setID = UserDefaults.standard.string(forKey: Self.lastSetKey).flatMap(UUID.init(uuidString:))
+    init(folder: Folder? = nil) {
+        self.folder = folder
+        setID = CardDestination.startingSetID(folder: folder)
     }
 
     // MARK: - Selection
@@ -204,8 +209,8 @@ final class NoteCardMaker {
     /// Box colors in card mode mean faces only: Front blue, Back pink, the rest gray.
     /// (Never green or purple, the text and math colors, or a picked line would look
     /// like its kind changed.)
-    static let frontColor = UIColor.systemBlue
-    static let backColor = UIColor.systemPink
+    static let frontColor = CardTint.front
+    static let backColor = CardTint.back
 
     func highlights(on page: NoteEditorModel) -> [LineHighlight] {
         let draft = draft(on: page)
@@ -247,16 +252,12 @@ final class NoteCardMaker {
     /// clears the selection for the next card.
     @discardableResult
     func addCard(from page: NoteEditorModel, sets: [ProblemSet], context: ModelContext) throws -> Problem {
-        let set: ProblemSet
-        if let id = setID, let chosen = sets.first(where: { $0.id == id }) {
-            set = chosen
-        } else {
-            set = ProblemSet(title: page.note.displayTitle)
-            context.insert(set)
-            setID = set.id
-        }
-        let card = Problem(front: text(of: .front, on: page),
-                           back: text(of: .back, on: page),
+        let set = CardDestination.set(setID, among: sets, itemTitle: page.note.displayTitle,
+                                      folder: page.note.folder, context: context)
+        if setID != set.id { setID = set.id }
+        let back = text(of: .back, on: page)
+        let answers = checksAnswer ? CardText.answer(in: back).map { [AcceptedAnswer(latex: $0)] } ?? [] : []
+        let card = Problem(front: text(of: .front, on: page), back: back, answers: answers,
                            sortIndex: (set.problems.map(\.sortIndex).max() ?? -1) + 1)
         card.frontInk = ink(of: .front, on: page)
         card.backInk = ink(of: .back, on: page)
@@ -291,8 +292,8 @@ final class NoteCardMaker {
     }
 }
 
-/// The tray at the bottom of a note in card mode: which face taps go to, both faces as
-/// they'll appear, the set, and Add.
+/// The tray at the bottom of a note in card mode: the shared card strip (see
+/// `CardStrip`), with how picks are made (Lines or Box) and whether handwriting is kept.
 struct CardTray: View {
     let maker: NoteCardMaker
     let page: NoteEditorModel
@@ -302,87 +303,44 @@ struct CardTray: View {
     @Query(sort: \ProblemSet.title) private var sets: [ProblemSet]
     @State private var error: String?
 
+    private var newSetTitle: String {
+        CardDestination.newSetTitle(itemTitle: page.note.displayTitle, folder: page.note.folder)
+    }
+
     var body: some View {
         @Bindable var maker = maker
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                ViewThatFits(in: .horizontal) {
-                    Label("Make Cards", systemImage: "rectangle.stack.badge.plus")
-                        .lineLimit(1)
-                    Image(systemName: "rectangle.stack.badge.plus")
-                        .accessibilityLabel("Make Cards")
+        CardStrip(front: slot(.front), back: slot(.back),
+                  setTitle: sets.first { $0.id == maker.setID }?.title ?? newSetTitle,
+                  setChoices: sets, newSetTitle: newSetTitle, setID: $maker.setID,
+                  canAdd: maker.canAdd(on: page), addControl: "Add Card", onAdd: addCard,
+                  status: statusMessage ?? maker.tool.hint, onDone: onDone,
+                  checksAnswer: CardText.answer(in: maker.text(of: .back, on: page)) == nil ? nil : $maker.checksAnswer) {
+            Picker("Pick By", selection: $maker.tool) {
+                ForEach(NoteCardMaker.Tool.allCases) { tool in
+                    Text(tool == .lines ? "Tap Lines" : "Draw a Box").tag(tool)
                 }
-                .font(.headline)
-                Spacer(minLength: 0)
-                Picker("Pick by", selection: $maker.tool) {
-                    ForEach(NoteCardMaker.Tool.allCases) { tool in
-                        Label(tool.title, systemImage: tool.systemImage).tag(tool)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .scenarioControl("Lines tool", selected: maker.tool == .lines) { maker.tool = .lines }
-                .scenarioControl("Box tool", selected: maker.tool == .box) { maker.tool = .box }
-                Picker("Picks go to", selection: $maker.target) {
-                    Text("Front").tag(CardDraft.Face.front)
-                    Text("Back").tag(CardDraft.Face.back)
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .scenarioControl("Front", selected: maker.target == .front) { maker.target = .front }
-                .scenarioControl("Back", selected: maker.target == .back) { maker.target = .back }
-                Button("Done", action: onDone)
-                    .buttonStyle(.glass)
-                    .scenarioControl("Done", action: onDone)
             }
-
-            HStack(alignment: .top, spacing: 12) {
-                face(.front, title: "Front", tint: Color(NoteCardMaker.frontColor))
-                face(.back, title: "Back", tint: Color(NoteCardMaker.backColor))
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .scenarioControl("Lines tool", selected: maker.tool == .lines) { maker.tool = .lines }
+            .scenarioControl("Box tool", selected: maker.tool == .box) { maker.tool = .box }
+            Menu {
+                Toggle("Keep Handwriting on the Card", isOn: $maker.keepsHandwriting)
+            } label: {
+                Label("Options", systemImage: "ellipsis.circle")
             }
-
-            HStack(spacing: 12) {
-                Picker("Set", selection: $maker.setID) {
-                    Text("New Set: \(page.note.displayTitle)").tag(UUID?.none)
-                    ForEach(sets) { set in
-                        Text(set.title).tag(Optional(set.id))
-                    }
-                }
-                .pickerStyle(.menu)
-                .lineLimit(1)
-                Spacer(minLength: 0)
-                Toggle("Keep Handwriting", isOn: $maker.keepsHandwriting)
-                    .fixedSize()
-                    .scenarioControl("Keep Handwriting", selected: maker.keepsHandwriting) {
-                        maker.keepsHandwriting.toggle()
-                    }
-            }
-
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    if let message = statusMessage {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .scenarioControl("Status: \(message)") {}
-                    }
-                    Text(maker.tool.hint)
-                        .font(.footnote)
-                        .foregroundStyle(.tertiary)
-                        .scenarioControl("Hint: \(maker.tool.hint)") {}
-                }
-                Spacer(minLength: 0)
-                Button(action: addCard) {
-                    Label("Add Card", systemImage: "plus")
-                }
-                .fixedSize()
-                .buttonStyle(.glassProminent)
-                .disabled(!maker.canAdd(on: page))
-                .scenarioControl("Add Card", enabled: maker.canAdd(on: page), action: addCard)
+            .scenarioControl("Keep Handwriting", selected: maker.keepsHandwriting) {
+                maker.keepsHandwriting.toggle()
             }
         }
-        .padding()
-        .background(.regularMaterial, in: .rect(cornerRadius: 20))
+        .padding(14)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .background {
+            if let message = statusMessage {
+                Color.clear.scenarioControl("Status: \(message)") {}
+            }
+            Color.clear.scenarioControl("Hint: \(maker.tool.hint)") {}
+        }
         .alert("Couldn't Add the Card", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -402,58 +360,22 @@ struct CardTray: View {
         }
     }
 
+    /// What just happened; nil when there's nothing to say beyond the tool's hint.
     private var statusMessage: String? {
-        let frontEmpty = maker.isEmpty(.front, on: page)
-        let backEmpty = maker.isEmpty(.back, on: page)
         if maker.isPending(on: page) { return "Reading handwriting…" }
         if maker.emptyBoxDrawn { return "That box has no handwriting in it." }
-        if frontEmpty && backEmpty {
-            if let set = maker.lastAddedTo {
-                return "Added \(maker.addedCount) \(maker.addedCount == 1 ? "card" : "cards") to \(set)."
-            }
-            return maker.tool == .lines ? "Tap lines for the front." : "Box handwriting for the front."
+        if maker.isEmpty(.front, on: page) && maker.isEmpty(.back, on: page), let set = maker.lastAddedTo {
+            return "Added \(maker.addedCount) \(maker.addedCount == 1 ? "card" : "cards") to \(set)."
         }
-        if frontEmpty { return "Pick something for the front." }
         return nil
     }
 
-    private func face(_ face: CardDraft.Face, title: String, tint: Color) -> some View {
-        let text = maker.text(of: face, on: page)
-        let ink = maker.ink(of: face, on: page)
-        let isTarget = maker.target == face
-        let isEmpty = maker.isEmpty(face, on: page)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(tint)
-            Group {
-                if isEmpty {
-                    Text(isTarget ? (maker.tool == .lines ? "Tap lines on the page" : "Drag a box on the page")
-                                  : "Switch to \(title) to add to it")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 60)
-                } else {
-                    ScrollView {
-                        CardFaceView(text: text, ink: ink)
-                            .padding(8)
-                    }
-                    .frame(maxHeight: 160)
-                }
-            }
-            .background(Color.white, in: .rect(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(tint.opacity(isTarget ? 0.9 : 0.3),
-                                                               lineWidth: isTarget ? 2 : 1))
-        }
-        .frame(maxWidth: .infinity)
-        .contentShape(.rect)
-        .onTapGesture { maker.target = face }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title) face")
-        .accessibilityValue(isEmpty ? "empty" : CardText.summary(text))
-        .accessibilityAddTraits(isTarget ? [.isButton, .isSelected] : .isButton)
-        .accessibilityHint("Picked lines and boxes go to this face.")
-        .accessibilityAction { maker.target = face }
-        .scenarioControl("\(title) face", selected: isTarget) { maker.target = face }
+    private func slot(_ face: CardDraft.Face) -> CardSlot {
+        CardSlot(isFront: face == .front, isActive: maker.target == face,
+                 text: maker.text(of: face, on: page), ink: maker.ink(of: face, on: page),
+                 hint: maker.tool == .lines ? "Tap lines on the page" : "Draw a box around handwriting",
+                 isReading: maker.lines(of: face, on: page).contains(where: \.isPending),
+                 onSelect: { maker.target = face },
+                 aliases: [face == .front ? "Front" : "Back"])
     }
 }

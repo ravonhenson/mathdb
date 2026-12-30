@@ -5,6 +5,7 @@ import PDFKit
 import PencilKit
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// End-to-end scenarios on the real app (tabs, note editor, card mode, sets, study),
 /// driven through accessibility and the canvas's tap handling (`ScenarioDriver`).
@@ -32,7 +33,6 @@ enum UIScenario: String, CaseIterable {
     case boxMixTools = "box-mix-tools"
     case boxLeave = "box-leave"
     case studyTapTogglesKind = "study-tap-toggles-kind"
-    case studyMarkKeepsKind = "study-mark-keeps-kind"
     case samplesOffSavesNothing = "samples-off-saves-nothing"
     case samplesConsentCancel = "samples-consent-cancel"
     case samplesFix = "samples-fix"
@@ -47,12 +47,29 @@ enum UIScenario: String, CaseIterable {
     case pdfSearch = "pdf-search"
     case pdfRenameDelete = "pdf-rename-delete"
     case pdfInk = "pdf-ink"
-    case pdfNoteBox = "pdf-note-box"
-    case pdfNoteSelection = "pdf-note-selection"
-    case pdfNoteTap = "pdf-note-tap"
-    case pdfNotesView = "pdf-notes-view"
-    case pdfCardStudy = "pdf-card-study"
-    case pdfWriteMath = "pdf-write-math"
+    case pdfCardCircle = "pdf-card-circle"
+    /// Not in the suite: opens the Calculus PDF making a card, then only reports what the
+    /// card holds, so a UI test outside the app can drive it with real touches.
+    case pdfTouch = "pdf-touch"
+    case foldersCreateMove = "folders-create-move"
+    case foldersManage = "folders-manage"
+    /// Cards from a PDF in a folder go to the folder's set; a PDF not in one gets a set
+    /// with its title shortened; renaming the folder renames its set.
+    case cardsFolderSet = "cards-folder-set"
+    /// Study All Due mixes the sets' cards, each set keeping its own limits.
+    case studyAllDue = "study-all-due"
+    /// A set's cards beside the selected one; the editor's answer switch.
+    case setDetailPane = "set-detail-pane"
+    /// Not in the suite: the Notes list with two notes and a PDF, left open for
+    /// tools/touch to drive with real touches.
+    case foldersTouch = "folders-touch"
+    case pdfCardWriteMath = "pdf-card-write-math"
+    case pdfCardClear = "pdf-card-clear"
+    case pdfCardSelection = "pdf-card-selection"
+    case pdfCardShowInPDF = "pdf-card-show-in-pdf"
+    case pdfCardReadMath = "pdf-card-read-math"
+    /// The real math server (network; not in the default run).
+    case pdfCardReadMathLive = "pdf-card-read-math-live"
 
     /// Scenarios that start with "Save Handwriting Samples" already on.
     var startsWithSamplesOn: Bool {
@@ -171,13 +188,15 @@ struct UIScripts {
             .appending(path: "scenario-pdfs-\(UUID().uuidString)", directoryHint: .isDirectory)
 
         switch scenario {
-        case .pdfCardStudy:
+        case .pdfCardShowInPDF:
             let pdf = try TestPDF.importPDF(title: "Calculus", into: context)
-            let note = TestPDF.note(on: pdf, page: 1, rect: TestPDF.equationRect.insetBy(dx: -8, dy: -8),
-                                    selection: false, text: "a quadratic", into: context)
             let set = ProblemSet(title: "PDF cards")
             context.insert(set)
-            try PDFStore.makeCards(from: [note], in: set, swapped: false, context: context)
+            let card = Problem(front: "What is the derivative of a sum?", back: "The sum of the derivatives.", sortIndex: 0)
+            card.pdfSource = PDFSource(pdfID: pdf.id, pageIndex: 2, rect: TestPDF.searchRect)
+            card.set = set
+            context.insert(card)
+            try context.save()
             let session = StudySession(set: set, context: context)
             root = AnyView(StudyView(session: session, context: context).modelContainer(container))
         case .samplesStudyCorrect, .samplesStudyWrong:
@@ -187,20 +206,18 @@ struct UIScripts {
             card.set = set
             context.insert(card)
             try context.save()
-            let session = StudySession(set: set, context: context, answerSource: .lastLine)
+            let session = StudySession(set: set, context: context)
             session.page.drawing = TestInk.drawing(["f(x)=x^3", scenario == .samplesStudyCorrect ? "3x^2" : "x=4"])
             root = AnyView(StudyView(session: session, context: context).modelContainer(container))
-        case .studyTapTogglesKind, .studyMarkKeepsKind:
+        case .studyTapTogglesKind:
             let set = ProblemSet(title: "Study taps")
             context.insert(set)
             let card = Problem(front: "Differentiate $f(x) = x^3$.", answers: [AcceptedAnswer(latex: "3x^2")], sortIndex: 0)
             card.set = set
             context.insert(card)
             try context.save()
-            let source: AnswerSource = scenario == .studyMarkKeepsKind ? .selectedLine : .lastLine
-            let session = StudySession(set: set, context: context, answerSource: source)
-            session.page.drawing = TestInk.drawing(scenario == .studyMarkKeepsKind ? ["f'(x)=3x^2", "3x"]
-                                                                                  : ["f(x)=x^3", "x=4"])
+            let session = StudySession(set: set, context: context)
+            session.page.drawing = TestInk.drawing(["f(x)=x^3", "x=4"])
             root = AnyView(StudyView(session: session, context: context).modelContainer(container))
         default:
             Self.seed(scenario, context: context)
@@ -247,35 +264,56 @@ struct UIScripts {
             card.sourceNoteID = scenario == .cardOpenNote ? source.id : UUID()
             card.set = set
             context.insert(card)
-        case .studyTapTogglesKind, .studyMarkKeepsKind, .samplesStudyCorrect, .samplesStudyWrong:
+        case .studyTapTogglesKind, .samplesStudyCorrect, .samplesStudyWrong:
             break
         case .samplesOffSavesNothing:
             _ = Seed.note("Fixes", Seed.derivatives + [SeedLine(ink: "Let", mode: .text, then: (ink: "x=4", mode: .math))],
                           into: context)
         case .samplesConsentCancel, .samplesFix, .samplesConfirm, .samplesTurnOff, .samplesDelete, .samplesExport:
             _ = Seed.note("Derivatives", Seed.derivatives, into: context)
-        case .pdfImport, .pdfCardStudy:
+        case .pdfImport, .pdfCardShowInPDF:
             break
-        case .pdfPages, .pdfSearch, .pdfInk, .pdfNoteBox, .pdfNoteSelection, .pdfWriteMath:
+        case .foldersCreateMove, .foldersManage, .foldersTouch:
+            let vectors = Seed.note("Vectors", Seed.derivatives, into: context, updated: .now.addingTimeInterval(-60))
+            let limits = Seed.note("Limits", [SeedLine(ink: "x=4")], into: context, updated: .now.addingTimeInterval(-120))
+            let pdf = try? TestPDF.importPDF(title: "Calculus", into: context)
+            if scenario == .foldersManage {
+                let algebra = Folder(name: "Algebra", sortIndex: 0), calculus = Folder(name: "Calculus", sortIndex: 1)
+                context.insert(algebra); context.insert(calculus)
+                vectors.folder = algebra
+                limits.folder = calculus
+                pdf?.folder = calculus
+            }
+        case .setDetailPane:
+            let set = ProblemSet(title: "Calc 1")
+            context.insert(set)
+            let theorem = Problem(front: "Theorem: for vectors $\\mathbf{P}$ and $\\mathbf{Q}$,",
+                                  back: "$$\\mathbf{P}\\cdot\\mathbf{Q}=\\mathbf{Q}\\cdot\\mathbf{P}$$", sortIndex: 0)
+            let derivative = Problem(front: "Differentiate $x^3$.", back: "$$3x^2$$", sortIndex: 1)
+            for card in [theorem, derivative] { card.set = set; context.insert(card) }
+        case .studyAllDue:
+            for (title, count, limit) in [("Calc 1", 3, 20), ("Real Analysis", 3, 2)] {
+                let set = ProblemSet(title: title)
+                var study = StudySettings.default
+                study.newCardsPerDay = limit
+                set.study = study
+                context.insert(set)
+                for n in 0..<count {
+                    let card = Problem(front: "\(title) card \(n + 1): what is $\\frac{d}{dx} x^{\(n + 2)}$?",
+                                       back: "$$\(n + 2)x^{\(n + 1)}$$", sortIndex: n)
+                    card.set = set
+                    context.insert(card)
+                }
+            }
+        case .cardsFolderSet:
+            let folder = Folder(name: "Calc 1", sortIndex: 0)
+            context.insert(folder)
+            let pdf = try? TestPDF.importPDF(title: "Calculus", into: context)
+            pdf?.folder = folder
+            _ = try? TestPDF.importPDF(title: "Jane Doe - Real Analysis, 2nd Edition (2020)", into: context)
+        case .pdfPages, .pdfSearch, .pdfInk, .pdfRenameDelete, .pdfCardCircle, .pdfTouch, .pdfCardWriteMath, .pdfCardClear, .pdfCardSelection,
+             .pdfCardReadMath, .pdfCardReadMathLive:
             _ = try? TestPDF.importPDF(title: "Calculus", into: context)
-        case .pdfRenameDelete, .pdfNoteTap:
-            if let pdf = try? TestPDF.importPDF(title: "Calculus", into: context) {
-                TestPDF.note(on: pdf, page: 0, rect: TestPDF.definitionRect.insetBy(dx: -6, dy: -6), selection: false,
-                             text: "limits intro", into: context)
-            }
-        case .pdfNotesView:
-            if let a = try? TestPDF.importPDF(title: "Calculus", into: context) {
-                TestPDF.note(on: a, page: 0, rect: TestPDF.definitionRect.insetBy(dx: -4, dy: -4), selection: true,
-                             text: "def of limit", into: context)
-                TestPDF.note(on: a, page: 1, rect: TestPDF.equationRect.insetBy(dx: -8, dy: -8), selection: false,
-                             text: "", into: context)
-                TestPDF.note(on: a, page: 2, rect: TestPDF.searchRect.insetBy(dx: -4, dy: -4), selection: true,
-                             text: "sum rule", into: context)
-            }
-            if let b = try? TestPDF.importPDF(title: "Physics", into: context) {
-                TestPDF.note(on: b, page: 0, rect: TestPDF.definitionRect.insetBy(dx: -4, dy: -4), selection: true,
-                             text: "physics note", into: context)
-            }
         }
     }
 
@@ -301,7 +339,6 @@ struct UIScripts {
         case .boxMixTools: await boxMixTools()
         case .boxLeave: await boxLeave()
         case .studyTapTogglesKind: await studyTapTogglesKind()
-        case .studyMarkKeepsKind: await studyMarkKeepsKind()
         case .samplesOffSavesNothing: await samplesOffSavesNothing()
         case .samplesConsentCancel: await samplesConsentCancel()
         case .samplesFix: await samplesFix()
@@ -316,12 +353,23 @@ struct UIScripts {
         case .pdfSearch: await pdfSearch()
         case .pdfRenameDelete: await pdfRenameDelete()
         case .pdfInk: await pdfInk()
-        case .pdfNoteBox: await pdfNoteBox()
-        case .pdfNoteSelection: await pdfNoteSelection()
-        case .pdfNoteTap: await pdfNoteTap()
-        case .pdfNotesView: await pdfNotesView()
-        case .pdfCardStudy: await pdfCardStudy()
-        case .pdfWriteMath: await pdfWriteMath()
+        case .pdfCardCircle: await pdfCardCircle()
+        case .pdfTouch: await pdfTouch()
+        case .foldersCreateMove: await foldersCreateMove()
+        case .foldersManage: await foldersManage()
+        case .cardsFolderSet: await cardsFolderSet()
+        case .studyAllDue: await studyAllDue()
+        case .setDetailPane: await setDetailPane()
+        case .foldersTouch:
+            await showLibrary()
+            await d.pause(600)
+            d.check(true, "touch session over")
+        case .pdfCardWriteMath: await pdfCardWriteMath()
+        case .pdfCardClear: await pdfCardClear()
+        case .pdfCardSelection: await pdfCardSelection()
+        case .pdfCardShowInPDF: await pdfCardShowInPDF()
+        case .pdfCardReadMath: await pdfCardReadMath()
+        case .pdfCardReadMathLive: await pdfCardReadMathLive()
         }
     }
 
@@ -616,11 +664,13 @@ struct UIScripts {
 
     private func cardOpenNote(deleted: Bool) async {
         await openNotes(lines: 1)   // "Other" is newest, so it opens first
-        await d.press("Sets")
+        await d.press("Study")
         await d.press("Calculus", exact: false)
         let row = await d.wait(5) { d.exists("x^{3}", exact: false) }
         d.check(row, "card row shown")
         await d.press("x^{3}", exact: false)
+        // A wide window selects the card beside the list; Edit opens it.
+        if d.exists("Edit Card") { await d.press("Edit Card") }
         if deleted {
             let told = await d.wait(5) { d.exists("Source Note Deleted") }
             d.check(told, "the editor says the source note was deleted")
@@ -650,7 +700,7 @@ struct UIScripts {
         await d.tapLine(1)
         await d.press("Add Card")
         await d.press("Done")
-        await d.press("Sets")
+        await d.press("Study")
         await d.press("Derivatives", exact: false)
         await d.press("Study Now")
         let question = await d.wait(8) { d.exists("Show Answer") }
@@ -826,22 +876,6 @@ struct UIScripts {
         await d.tapLine(0)
         let switched = await d.wait(8) { d.kinds().first != before.first }
         d.check(switched, "on the study page a tap switches math/text: \(before) → \(d.kinds())")
-    }
-
-    private func studyMarkKeepsKind() async {
-        let ready = await d.wait(10) { d.lines.count == 2 }
-        d.check(ready, "study page shows 2 lines")
-        await d.waitForReadings()
-        let before = d.kinds()
-        await d.press("Mark Answer Line")
-        await d.tapLine(0)
-        await d.pause(1.5)
-        d.check(d.kinds() == before, "marking the answer keeps kinds: \(d.kinds())")
-        d.check(titles().first == "Answer", "line 1 is the answer: \(titles())")
-        await d.snap("marked")
-        await d.press("Show Answer")
-        let graded = await d.wait(30) { d.exists("Correct") }
-        d.check(graded, "the marked line is graded correct")
     }
 }
 
@@ -1074,7 +1108,6 @@ extension UIScripts {
     // MARK: PDFs
 
     private var pdfItems: [PDFItem] { (try? context.fetch(FetchDescriptor<PDFItem>())) ?? [] }
-    private var pdfNotes: [PDFNote] { (try? context.fetch(FetchDescriptor<PDFNote>(sortBy: [SortDescriptor(\.createdAt)]))) ?? [] }
 
     /// Opens the PDF titled `title` from the Notes list and waits for its reader.
     @discardableResult
@@ -1084,7 +1117,170 @@ extension UIScripts {
         let open = await d.wait(10) { d.pdfReader?.item.title == title && d.exists("Page", exact: false) }
         d.check(open, "the \(title) PDF opens in the reader")
         await d.pause(1)
+        // Never the real math server: scenarios that read math put in a stand-in.
+        d.pdfReader?.mathReader = nil
+        UserDefaults.standard.removeObject(forKey: AppSettings.Key.cardsCircleMode)
         return d.pdfReader
+    }
+
+    /// Circling printed math sends a picture of it to the math server, and the LaTeX that
+    /// comes back goes on the card; prose stays text; when the server fails, the printed
+    /// text goes on instead and the message says why.
+    private func pdfCardReadMath() async {
+        guard let reader = await openPDF() else { return }
+        let server = StandInMathServer(latex: TestPDF.typesetLaTeX)
+        reader.mathReader = server
+        await d.press("PDF Make Cards")
+        _ = await d.wait(5) { reader.composer != nil }
+        guard let composer = reader.composer else { return d.check(false, "the composer opens") }
+        d.check(composer.circleMode == .auto, "circles read Auto at first")
+
+        // Prose: text, no server.
+        reader.debugCircle(TestPDF.definitionRect.insetBy(dx: -8, dy: -8), onPage: 0)
+        _ = await d.wait(3) { composer.front == TestPDF.definition }
+        d.check(composer.front == TestPDF.definition && server.pictures.isEmpty,
+                "prose is taken as text, without the server: \(composer.front)")
+        await d.press("Composer Back")
+
+        // Printed math: the picture goes to the server; the card gets its LaTeX.
+        server.delay = 1.5
+        reader.debugCircle(TestPDF.typesetRect.insetBy(dx: -8, dy: -8), onPage: 1)
+        let sent = await d.wait(3) { server.pictures.count == 1 }
+        d.check(sent, "printed math is sent as a picture")
+        d.check(composer.isReading && d.isEnabled("PDF Add Card") == false, "Add Card waits while the math is read")
+        await d.snap("reading")
+        if let picture = server.pictures.first, let image = UIImage(data: picture) {
+            let size = image.size.applying(.init(scaleX: image.scale, y: image.scale))
+            d.check(abs(size.width - (TestPDF.typesetRect.width + 16) * 3) <= 6
+                    && abs(size.height - (TestPDF.typesetRect.height + 16) * 3) <= 6,
+                    "the picture is the circled part at 3x: \(size)")
+            d.check(Self.inkFraction(image) > 0.01, "and has the math in it (not blank): \(Self.inkFraction(image))")
+        }
+        // Many real PDFs crop their pages from an origin that isn't (0, 0): the picture
+        // must still be what's circled, not an area shifted by the crop.
+        if let page = reader.document?.page(at: 1), let cropped = page.copy() as? PDFPage {
+            let media = page.bounds(for: .mediaBox)
+            cropped.setBounds(media.insetBy(dx: 40, dy: 60), for: .cropBox)
+            let rect = PDFStore.pageSpace(TestPDF.typesetRect.insetBy(dx: -8, dy: -8), on: page)
+            let plain = PDFStore.png(of: rect, on: page).flatMap(UIImage.init(data:))
+            let shifted = PDFStore.png(of: rect, on: cropped).flatMap(UIImage.init(data:))
+            let difference = Self.difference(plain, shifted)
+            d.check(difference < 0.02, "a cropped page gives the same picture of the circle: \(difference)")
+        }
+        let read = await d.wait(5) { !composer.isReading }
+        d.check(read && composer.back == "$$\(TestPDF.typesetLaTeX)$$", "the LaTeX goes on the back: \(composer.back)")
+        d.check(composer.sources.count == 2, "both circles are remembered as sources")
+        d.check(KaTeXCheck.error(TestPDF.typesetLaTeX) == nil && KaTeXCheck.error(#"\mbox{(a)} x"#) != nil,
+                "the app's KaTeX check knows what renders")
+        d.check(d.exists("Back face"), "the Back side shows the math")
+        await d.pause(1)
+        await d.snap("read")
+        _ = await d.wait(3) { d.isEnabled("PDF Add Card") == true }
+        d.check(d.exists("Check Answer") && d.isSelected("Check Answer") == false,
+                "math on the back offers Check Answer, off to start")
+        await d.press("Check Answer")
+        d.check(composer.checksAnswer, "and it can be turned on")
+        await d.press("PDF Add Card")
+        let card = await d.wait(5) { cards.count == 1 }
+        d.check(card && cards.first?.answers.map(\.latex) == [TestPDF.typesetLaTeX],
+                "with it on, the card checks answers against the read math: \(cards.first?.answers.map(\.latex) ?? [])")
+
+        // Text mode: math circles are taken as printed text, and nothing is sent.
+        await d.press("Circle Reads Text")
+        d.check(composer.circleMode == .text, "circles can read as Text")
+        reader.debugCircle(TestPDF.typesetRect.insetBy(dx: -8, dy: -8), onPage: 1)
+        _ = await d.wait(3) { !composer.front.isEmpty }
+        d.check(server.pictures.count == 1 && !composer.front.contains("$$"),
+                "in Text mode math is taken as printed text: \(composer.front)")
+        await d.press("Clear Side")
+
+        // A reply KaTeX can't render never reaches the card.
+        await d.press("Circle Reads Math")
+        server.delay = 0
+        let goodLaTeX = server.latex
+        server.latex = #"\mbox{(a)}\ x"#
+        reader.debugCircle(TestPDF.typesetRect.insetBy(dx: -8, dy: -8), onPage: 1)
+        _ = await d.wait(5) { server.pictures.count == 2 && !composer.isReading }
+        d.check(!composer.front.isEmpty && !composer.front.contains("$$"),
+                "unrenderable math isn't put on the card; the printed text is: \(composer.front)")
+        d.check(d.exists("Composer: The math there couldn't be read cleanly. Took the printed text instead."),
+                "and the composer says why")
+        // A five-line block (theorem 2.5 of a real textbook, as Gemini reads it).
+        server.latex = #"\begin{gathered} \text{(a)}\quad \mathbf{P} \cdot \mathbf{Q} = \mathbf{Q} \cdot \mathbf{P} \\ \text{(b)}\quad (a\mathbf{P}) \cdot \mathbf{Q} = a(\mathbf{P} \cdot \mathbf{Q}) \\ \text{(c)}\quad \mathbf{P} \cdot (\mathbf{Q} + \mathbf{R}) = \mathbf{P} \cdot \mathbf{Q} + \mathbf{P} \cdot \mathbf{R} \\ \text{(d)}\quad \mathbf{P} \cdot \mathbf{P} = \|\mathbf{P}\|^2 \\ \text{(e)}\quad |\mathbf{P} \cdot \mathbf{Q}| \le \|\mathbf{P}\| \|\mathbf{Q}\| \end{gathered}"#
+        await d.press("Clear Side")
+        reader.debugCircle(TestPDF.typesetRect.insetBy(dx: -8, dy: -8), onPage: 1)
+        _ = await d.wait(5) { server.pictures.count == 3 && !composer.isReading }
+        d.check(composer.front.contains(#"\begin{gathered}"#), "a multi-line block goes on the card: \(composer.front.prefix(40))")
+        await d.pause(4)
+        await d.snap("multi-line")
+        server.latex = goodLaTeX
+        await d.press("Clear Side")
+
+        // The server is down: the printed text goes on, and the message says why.
+        await d.press("Circle Reads Math")
+        server.delay = 0
+        server.failure = .offline
+        reader.debugCircle(TestPDF.typesetRect.insetBy(dx: -8, dy: -8), onPage: 1)
+        _ = await d.wait(5) { server.pictures.count == 4 && !composer.isReading }
+        d.check(!composer.front.isEmpty && !composer.front.contains("$$"),
+                "when the server can't be reached, the printed text is taken: \(composer.front)")
+        d.check(d.exists("Composer: Can't reach the math server. Took the printed text instead."),
+                "and the composer says why")
+        await d.snap("offline")
+    }
+
+    /// Circling printed math reads it on the real math server (MathServer.plist).
+    private func pdfCardReadMathLive() async {
+        guard let reader = await openPDF() else { return }
+        guard let server = MathServerClient.configured else { return d.check(false, "MathServer.plist is set up") }
+        reader.mathReader = server
+        // Make Cards wakes the server (it may be cold); the first circle comes a few
+        // seconds later, as when aiming it, and shouldn't wait for the start-up.
+        await d.press("PDF Make Cards")
+        _ = await d.wait(5) { reader.composer != nil }
+        guard let composer = reader.composer else { return d.check(false, "the composer opens") }
+        await d.pause(5)
+        let start = Date.now
+        reader.debugCircle(TestPDF.typesetRect.insetBy(dx: -8, dy: -8), onPage: 1)
+        _ = await d.wait(2) { composer.isReading }
+        let read = await d.wait(30) { !composer.isReading }
+        let seconds = Date.now.timeIntervalSince(start)
+        d.check(read && composer.front.hasPrefix("$$"), "the server's LaTeX is on the front: \(composer.front) in \(String(format: "%.1f", seconds)) s")
+        d.check(AnswerChecker.matches(CardText.answer(in: composer.front) ?? "", TestPDF.typesetLaTeX, matching: .exact),
+                "and it's the equation on the page (\(TestPDF.typesetLaTeX))")
+        let latex = CardText.answer(in: composer.front) ?? ""
+        d.check(KaTeXCheck.error(latex) == nil, "and it renders on the card: \(KaTeXCheck.error(latex) ?? "ok")")
+        await d.pause(1)
+        await d.snap("live")
+        await d.pause(4)
+        await d.snap("live-later")
+    }
+
+    /// How different two pictures are: the mean gray difference, 0 (same) to 1.
+    private static func difference(_ first: UIImage?, _ second: UIImage?) -> Double {
+        func gray(_ image: UIImage?) -> [UInt8]? {
+            guard let cg = image?.cgImage else { return nil }
+            var pixels = [UInt8](repeating: 255, count: 128 * 64)
+            guard let context = CGContext(data: &pixels, width: 128, height: 64, bitsPerComponent: 8, bytesPerRow: 128,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { return nil }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: 128, height: 64))
+            return pixels
+        }
+        guard let a = gray(first), let b = gray(second) else { return 1 }
+        return Double(zip(a, b).map { abs(Int($0) - Int($1)) }.reduce(0, +)) / Double(a.count * 255)
+    }
+
+    /// The share of dark pixels in an image.
+    private static func inkFraction(_ image: UIImage) -> Double {
+        guard let cg = image.cgImage else { return 0 }
+        let width = 256, height = max(1, 256 * cg.height / max(cg.width, 1))
+        var pixels = [UInt8](repeating: 255, count: width * height)
+        guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { return 0 }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return Double(pixels.filter { $0 < 160 }.count) / Double(pixels.count)
     }
 
     private func pdfImport() async {
@@ -1124,7 +1320,7 @@ extension UIScripts {
         await d.pause(1.5)
         d.check(pdfItems.first?.lastPageIndex == 3, "the page is remembered: \(pdfItems.first?.lastPageIndex ?? -1)")
         await d.snap("page 4")
-        await d.press("Sets")
+        await d.press("Study")
         await d.press("Notes")
         let reopened = await d.wait(10) { d.pdfReader != nil && d.exists("Page 4 of 5") }
         d.check(reopened, "coming back reopens on page 4")
@@ -1151,7 +1347,10 @@ extension UIScripts {
         guard await openPDF() != nil, let item = pdfItems.first else { return }
         let set = ProblemSet(title: "Kept")
         context.insert(set)
-        if let note = pdfNotes.first { try? PDFStore.makeCards(from: [note], in: set, swapped: false, context: context) }
+        let made = Problem(front: "limits", sortIndex: 0)
+        made.pdfSource = PDFSource(pdfID: item.id, pageIndex: 0, rect: TestPDF.definitionRect)
+        made.set = set
+        context.insert(made)
         item.title = "Limits"
         try? context.save()
         let renamed = await d.wait(5) { d.pdfReader?.item.displayTitle == "Limits" }
@@ -1165,8 +1364,7 @@ extension UIScripts {
         let gone = await d.wait(5) { pdfItems.isEmpty }
         d.check(gone, "the PDF is deleted")
         d.check(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)), "its file is removed")
-        d.check(pdfNotes.isEmpty, "its notes are deleted")
-        d.check(cards.count == 1 && cards.first?.frontImage != nil, "cards made from its notes stay")
+        d.check(cards.count == 1 && cards.first?.pdfSource != nil, "cards made from it stay")
         d.check(!d.exists("PDF: Limits") && d.pdfReader == nil, "it's gone, and the reader closes")
     }
 
@@ -1196,7 +1394,7 @@ extension UIScripts {
         let redone = await d.wait(5) { reader.ink(onPage: 0).strokes.count == count }
         d.check(redone, "Redo brings it back")
         await d.pause(1.5)
-        await d.press("Sets")
+        await d.press("Study")
         await d.press("Notes")
         let reopened = await d.wait(10) { d.pdfReader != nil && d.pdfReader !== reader }
         d.check(reopened, "a new reader shows after coming back")
@@ -1211,233 +1409,481 @@ extension UIScripts {
         d.check(d.pdfReader?.pdfView.isInMarkupMode == false, "Select turns writing off")
     }
 
-    private func pdfNoteBox() async {
-        guard let reader = await openPDF() else { return }
-        await d.press("Note Box Tool")
-        d.check(reader.tool == .box, "Note Box is on")
-        reader.debugBox(CGRect(x: 100, y: 100, width: 6, height: 6), onPage: 0)
-        await d.pause(0.8)
-        d.check(!d.exists("Save PDF Note"), "a tiny box does nothing")
-        reader.debugBox(TestPDF.definitionRect.insetBy(dx: -6, dy: -6), onPage: 0)
-        let opened = await d.wait(5) { d.exists("Save PDF Note") }
-        d.check(opened, "a box opens the note editor")
+    /// Make Cards opens the composer. Circling text puts it on the front; the PDF keeps
+    /// searching and scrolling underneath; circling on another page fills the back.
+    private var problemSets: [ProblemSet] {
+        (try? context.fetch(FetchDescriptor<ProblemSet>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+    }
+
+    private func setDetailPane() async {
+        await d.press("Study")
+        await d.press("Calc 1")
+        let pane = await d.wait(5) { d.exists("Edit Card") }
+        d.check(pane, "a wide window shows the selected card beside the list")
+        d.check(d.isSelected("Card: Theorem: for vectors $\\mathbf{P}$ and $\\mathbf{Q}$,") == true, "the first card is selected")
+        await d.pause(3)
+        await d.snap("pane")
+        await d.press("Card: Differentiate $x^3$.")
+        d.check(d.isSelected("Card: Differentiate $x^3$.") == true, "tapping a card selects it")
+        await d.pause(2)
+        await d.snap("selected")
+        await d.press("Edit Card")
+        let editor = await d.wait(5) { d.exists("Check My Written Answer") }
+        d.check(editor && d.isSelected("Check My Written Answer") == false, "Edit opens it, not checking answers")
+        await d.press("Check My Written Answer")
+        await d.pause(2)
+        d.check(d.isSelected("Check My Written Answer") == true, "turning it on takes the back as the answer")
         await d.snap("editor")
-        await d.press("Cancel PDF Note")
-        await d.pause(0.8)
-        d.check(pdfNotes.isEmpty, "Cancel makes no note")
-        reader.debugBox(TestPDF.definitionRect.insetBy(dx: -6, dy: -6), onPage: 0)
-        _ = await d.wait(5) { d.exists("Save PDF Note") }
-        await d.type("limits intro", into: "PDF Note Text")
-        await d.press("Save PDF Note")
-        let saved = await d.wait(5) { pdfNotes.count == 1 }
-        d.check(saved, "Save makes one note")
-        guard let note = pdfNotes.first else { return }
-        d.check(note.pageIndex == 0, "on page 1")
-        d.check(note.quotedText.contains("limit describes"), "captures the printed text: \(note.quotedText)")
-        d.check(!note.isTextSelection, "marked as a box")
-        d.check(note.snapshot.flatMap(UIImage.init(data:)) != nil, "keeps a picture of the portion")
-        d.check(note.text == "limits intro", "keeps what was typed")
-        d.check(abs(note.rect.minY - (TestPDF.definitionRect.minY - 6)) < 2 && abs(note.rect.minX - (TestPDF.definitionRect.minX - 6)) < 2,
-                "the portion is where the box was: \(note.rect)")
-        let marked = await d.wait(3) { reader.markedNoteIDs.contains(note.id) }
-        d.check(marked, "the portion is marked on the page")
-        await d.snap("marked")
     }
 
-    private func pdfNoteSelection() async {
-        guard let reader = await openPDF() else { return }
-        d.check(!d.exists("Add Note"), "no Add Note without a selection")
-        let selected = reader.debugSelect(TestPDF.searchWord)
-        d.check(selected, "text is selected")
-        let offered = await d.wait(3) { d.exists("Add Note") }
-        d.check(offered, "a selection offers Add Note")
-        await d.press("Add Note")
-        let opened = await d.wait(5) { d.exists("Save PDF Note") }
-        d.check(opened, "Add Note opens the editor")
-        await d.press("Save PDF Note")
-        let saved = await d.wait(5) { pdfNotes.count == 1 }
-        d.check(saved, "saving with nothing written still makes a note")
-        guard let note = pdfNotes.first else { return }
-        d.check(note.isTextSelection, "marked as a selection")
-        d.check(note.quotedText == TestPDF.searchWord, "keeps the selected text: \(note.quotedText)")
-        d.check(note.pageIndex == 2, "on page 3: \(note.pageIndex + 1)")
-        d.check(!note.hasWriting, "nothing written")
-    }
-
-    private func pdfNoteTap() async {
-        guard let reader = await openPDF(), let note = pdfNotes.first else { return }
-        let marked = await d.wait(3) { reader.markedNoteIDs == [note.id] }
-        d.check(marked, "the note is marked on the page")
-        reader.debugTapNote(note)
-        let opened = await d.wait(5) { d.exists("Delete PDF Note") }
-        d.check(opened, "tapping the mark opens the note")
-        await d.type("limits, intro", into: "PDF Note Text")
-        await d.press("Save PDF Note")
-        await d.pause(0.8)
-        d.check(note.text == "limits, intro", "editing saves: \(note.text)")
-        d.check(pdfNotes.count == 1, "editing makes no new note")
-        await d.press("Pen Tool")
-        reader.debugTapNote(note)
-        await d.pause(0.8)
-        d.check(!d.exists("Delete PDF Note"), "with Pen on, a tap doesn't open notes")
-        await d.press("Select Tool")
-        reader.debugTapNote(note)
-        _ = await d.wait(5) { d.exists("Delete PDF Note") }
-        await d.press("Delete PDF Note")
-        let gone = await d.wait(5) { pdfNotes.isEmpty }
-        d.check(gone, "Delete removes the note")
-        let unmarked = await d.wait(3) { reader.markedNoteIDs.isEmpty }
-        d.check(unmarked, "and its mark")
-    }
-
-    private func pdfNotesView() async {
-        guard await openPDF("Calculus") != nil else { return }
-        await d.press("All PDF Notes")
-        let shown = await d.wait(5) { d.exists("Shown: 4") }
-        d.check(shown, "all 4 notes from both PDFs are listed")
-        await d.snap("all notes")
-        await d.press("Filter: Calculus")
-        let filtered = await d.wait(3) { d.exists("Shown: 3") }
-        d.check(filtered, "filtering by PDF shows its 3 notes")
-        await d.press("Select Notes")
-        d.check(d.isEnabled("Make Cards from Notes") == false, "Make Cards needs a selection")
-        await d.press("PDF Note: def of limit")
-        if let portionOnly = pdfNotes.first(where: { $0.text.isEmpty && $0.pdf?.title == "Calculus" }) {
-            await d.press("PDF Note: \(portionOnly.quotedText.prefix(20))")
-        }
-        let picked = ScenarioControls.entries.filter { $0.key.hasPrefix("PDF Note:") && $0.value.selected }.count
-        d.check(picked == 2, "two notes selected (\(picked))")
-        await d.press("Make Cards from Notes")
-        let sheet = await d.wait(5) { d.exists("Confirm Make Cards") }
-        d.check(sheet, "the make cards sheet opens")
-        await d.snap("make cards")
-        await d.press("Confirm Make Cards")
-        let made = await d.wait(5) { cards.count == 2 }
-        d.check(made, "two cards are made (\(cards.count))")
-        d.check(sets.first?.title == "Calculus", "in a new set named after the PDF: \(sets.first?.title ?? "-")")
-        if let fromSelection = cards.first(where: { $0.back == "def of limit" }) {
-            d.check(fromSelection.front.contains("limit describes") && fromSelection.frontImage == nil,
-                    "a selection's card has its text on the front: \(fromSelection.front)")
-        } else {
-            d.check(false, "a card with the note on the back")
-        }
-        if let fromBox = cards.first(where: { $0.frontImage != nil }) {
-            d.check(fromBox.front.isEmpty && fromBox.back.isEmpty, "a box's card has the picture on the front and nothing written on the back")
-        } else {
-            d.check(false, "a card with a picture on the front")
-        }
-        d.check(pdfNotes.filter { $0.cardID != nil }.count == 2, "both notes know their card")
-        d.check(cards.allSatisfy { $0.sourcePDFNoteID != nil }, "cards know their note")
-        await d.press("Without Cards Only")
-        let remaining = await d.wait(3) { d.exists("Shown: 1") }
-        d.check(remaining, "without cards, 1 Calculus note is left")
-        await d.press("Without Cards Only")
-        await d.press("Filter: All PDFs")
-        await d.press("Select Notes")
-        await d.press("PDF Note: physics note")
-        await d.press("Make Cards from Notes")
-        _ = await d.wait(5) { d.exists("Confirm Make Cards") }
-        await d.press("Note on Front")
-        await d.press("Confirm Make Cards")
-        let swapped = await d.wait(5) { cards.count == 3 }
-        d.check(swapped, "a third card is made")
-        if let card = cards.first(where: { $0.front == "physics note" }) {
-            d.check(card.back.contains("limit describes"), "swapped: the note on the front, the portion on the back")
-            d.check(card.set?.title == "Calculus", "into the last set used: \(card.set?.title ?? "-")")
-        } else {
-            d.check(false, "a card with the note on the front")
-        }
-        // Opening a note jumps to its page.
-        d.check(d.isSelected("Select Notes") == false, "making cards leaves selection")
-        await d.press("PDF Note: sum rule")
-        let jumped = await d.wait(8) { d.exists("Page 3 of 5") }
-        d.check(jumped, "opening a note shows its page in the PDF (reader page \((d.pdfReader?.currentPage ?? -1) + 1), last page \((pdfItems.first { $0.title == "Calculus" }?.lastPageIndex ?? -1) + 1), list open: \(d.exists("Shown:", exact: false)))")
-        await d.snap("jumped")
-    }
-
-    private func pdfCardStudy() async {
-        let shown = await d.wait(8) { d.exists("Show Answer") }
-        d.check(shown, "studying shows the card")
-        d.check(d.exists("Card picture"), "the front shows the PDF portion")
-        await d.snap("front")
-        await d.press("Show Answer")
-        let back = await d.wait(5) { d.exists("Rate Good") }
-        d.check(back, "the back is shown")
-        await d.snap("back")
-    }
-}
-
-extension UIScripts {
-    /// A picture of the page on the front, handwritten math on the back: Write Math reads
-    /// the handwriting into LaTeX, the card checks written answers against it, and study
-    /// marks a matching answer correct.
-    func pdfWriteMath() async {
-        guard let reader = await openPDFForMath() else { return }
-        reader.go(toPage: 1)
+    private func studyAllDue() async {
+        await d.press("Study")
         await d.pause(1)
-        await d.press("Note Box Tool")
-        reader.debugBox(TestPDF.typesetRect.insetBy(dx: -10, dy: -10), onPage: 1)
-        let opened = await d.wait(5) { d.exists("Save PDF Note") }
-        d.check(opened, "a box opens the note editor")
-        await d.press("Write PDF Note Math")
-        let sheet = await d.wait(5) { d.textField("Write Math Ink") != nil }
-        d.check(sheet, "Write Math opens the handwriting sheet")
-        d.check(d.isEnabled("Use Written Math") == false, "nothing to use before writing")
-        await d.type("3x^2", into: "Write Math Ink")
-        let recognized = await d.wait(30) { d.isEnabled("Use Written Math") == true }
-        d.check(recognized, "the handwriting is read")
-        await d.snap("sheet")
-        await d.press("Use Written Math")
-        let back = await d.wait(5) { d.textField("Write Math Ink") == nil }
-        d.check(back, "Use closes the sheet")
-        let text = d.textField("PDF Note Text") ?? ""
-        d.step("note text: \(text)")
-        d.check(text.hasPrefix("$$") && text.hasSuffix("$$") && text.contains("3x"), "the math goes in as $$…$$: \(text)")
-        d.check(d.exists("Note preview"), "and shows a preview")
-        await d.snap("note")
-        await d.press("Save PDF Note")
-        let saved = await d.wait(5) { pdfNotes.count == 1 }
-        d.check(saved, "the note saves")
-        guard let note = pdfNotes.first else { return }
+        d.check(d.isEnabled("Study All Due") == true, "Study All Due is there with cards due")
+        await d.snap("home")
+        await d.press("Study All Due")
+        let started = await d.wait(5) { StudySession.latest?.title == "All Sets" && StudySession.latest?.card != nil }
+        guard started, let session = StudySession.latest else { return d.check(false, "studying starts") }
+        d.check(session.counts.new == 5, "each set keeps its own new-card limit: 3 + 2 = \(session.counts.new)")
+        await d.pause(2)
+        await d.snap("first-card")
+        var shown: [String] = []
+        while let card = session.card, shown.count < 6 {
+            shown.append(card.set?.title ?? "?")
+            session.reveal()
+            session.rate(.easy)
+            await d.pause(0.3)
+        }
+        let alternates = shown.count == 5 && zip(shown.prefix(4), shown.dropFirst().prefix(3)).allSatisfy { $0 != $1 }
+            && shown.filter { $0 == "Calc 1" }.count == 3
+        d.check(alternates, "the sets take turns until one runs out: \(shown)")
+        let done = await d.wait(3) { session.phase == .finished }
+        d.check(done, "and it ends when everything due is done")
+        await d.snap("done")
+    }
 
-        let set = ProblemSet(title: "PDF math")
-        context.insert(set)
-        guard let card = try? PDFStore.makeCards(from: [note], in: set, swapped: false, context: context).first else {
-            d.check(false, "making a card failed")
+    private func cardsFolderSet() async {
+        UserDefaults.standard.removeObject(forKey: AppSettings.Key.cardsLastSetID)
+        guard let reader = await openPDF() else { return }
+        await d.press("PDF Make Cards")
+        _ = await d.wait(5) { reader.composer != nil }
+        guard let composer = reader.composer else { return d.check(false, "the composer opens") }
+        d.check(d.exists("Composer Set: Calc 1"), "a PDF in Calc 1 adds to a Calc 1 set")
+        await d.snap("folder-set")
+        for n in 1...2 {
+            reader.debugCircle(TestPDF.definitionRect.insetBy(dx: -8, dy: -8), onPage: 0)
+            _ = await d.wait(3) { !composer.front.isEmpty && d.isEnabled("PDF Add Card") == true }
+            await d.press("PDF Add Card")
+            _ = await d.wait(5) { cards.count == n }
+        }
+        let sets = problemSets
+        d.check(sets.count == 1 && sets.first?.title == "Calc 1" && sets.first?.folder?.name == "Calc 1"
+                && sets.first?.problems.count == 2,
+                "both cards go to one set, Calc 1, tied to the folder: \(sets.map { "\($0.title) \($0.problems.count)" })")
+        d.check(UserDefaults.standard.string(forKey: AppSettings.Key.cardsLastSetID) == nil,
+                "a folder's set isn't remembered for things outside the folder")
+        await d.press("Done")
+
+        let other = "Jane Doe - Real Analysis, 2nd Edition (2020)"
+        guard let second = await openPDF(other) else { return }
+        await d.press("PDF Make Cards")
+        _ = await d.wait(5) { second.composer != nil }
+        guard let composer2 = second.composer else { return d.check(false, "the composer opens") }
+        d.check(d.exists("Composer Set: Real Analysis"), "a PDF outside folders gets a short set name, not the file name")
+        second.debugCircle(TestPDF.definitionRect.insetBy(dx: -8, dy: -8), onPage: 0)
+        _ = await d.wait(3) { !composer2.front.isEmpty && d.isEnabled("PDF Add Card") == true }
+        await d.press("PDF Add Card")
+        _ = await d.wait(5) { cards.count == 3 }
+        d.check(problemSets.map(\.title) == ["Calc 1", "Real Analysis"], "in a new set, Real Analysis: \(problemSets.map(\.title))")
+        await d.press("Done")
+
+        await showLibrary()
+        await d.press("Rename Folder Calc 1")
+        _ = await d.wait(3) { d.exists("Rename Folder") }
+        await d.type("Calculus I", into: "Folder Name")
+        await d.press("Confirm Folder Name")
+        let renamed = await d.wait(3) { problemSets.first?.title == "Calculus I" }
+        d.check(renamed, "renaming the folder renames its set: \(problemSets.map(\.title))")
+
+        await d.press("Delete Folder Calculus I")
+        await d.press("Confirm Delete Folder")
+        let deleted = await d.wait(3) { folders.isEmpty }
+        let kept = problemSets.first
+        d.check(deleted && kept?.title == "Calculus I" && kept?.problems.count == 2 && kept?.folder == nil,
+                "deleting the folder keeps its set and cards")
+    }
+
+    private var folders: [Folder] {
+        (try? context.fetch(FetchDescriptor<Folder>(sortBy: [SortDescriptor(\.sortIndex)]))) ?? []
+    }
+
+    private func note(_ title: String) -> Note? {
+        (try? context.fetch(FetchDescriptor<Note>()))?.first { $0.title == title }
+    }
+
+    /// Opens the Notes list (it hides while a note is open).
+    private func showLibrary() async {
+        if d.exists("Notes") { await d.press("Notes") }
+        await d.pause(1)
+        await d.press("Show Library")
+        _ = await d.wait(5) { d.exists("Vectors") }
+    }
+
+    /// With no folders the list is as before; New Folder makes one, Move puts notes and
+    /// PDFs in it (and back out), and Move can make a folder on the way.
+    private func foldersCreateMove() async {
+        await showLibrary()
+        d.check(d.exists("Vectors") && d.exists("Limits") && d.exists("Calculus"), "the list shows both notes and the PDF")
+        d.check(!d.exists("Folder: No Folder"), "with no folders, there's no No Folder section")
+        await d.snap("flat")
+        await d.press("New Folder")
+        let asked = await d.wait(3) { d.exists("For a course or topic, like Linear Algebra.") }
+        d.check(asked, "New Folder asks for a name")
+        d.check(d.isEnabled("Confirm Folder Name") == false, "Create waits for a name")
+        await d.type("Linear Algebra", into: "Folder Name")
+        await d.press("Confirm Folder Name")
+        let made = await d.wait(3) { folders.map(\.name) == ["Linear Algebra"] }
+        d.check(made, "the folder is made: \(folders.map(\.name))")
+        let shown = await d.wait(3) { d.exists("Folder: Linear Algebra") && d.exists("Folder: No Folder") }
+        d.check(shown, "the list shows the folder, then No Folder")
+        d.check(d.exists("Hold a note and choose Move to Folder."), "the empty folder says how to fill it")
+        await d.snap("empty folder")
+
+        await d.press("Move Vectors")
+        let dialog = await d.wait(3) { d.exists("Move To: Linear Algebra") && d.exists("Move To: New Folder") }
+        d.check(dialog, "Move asks where to")
+        d.check(d.isEnabled("Move To: No Folder") == false, "No Folder is ticked, not offered, for something already there")
+        await d.snap("move sheet")
+        await d.press("Move To: Linear Algebra")
+        let moved = await d.wait(3) { note("Vectors")?.folder?.name == "Linear Algebra" }
+        d.check(moved, "Vectors is in Linear Algebra")
+        d.check(d.exists("Linear Algebra, 1 item"), "the folder counts 1 item")
+        d.check(!d.exists("Hold a note and choose Move to Folder."), "and isn't empty any more")
+        await d.press("Move Calculus")
+        await d.press("Move To: Linear Algebra")
+        let pdfMoved = await d.wait(3) { pdfItems.first?.folder?.name == "Linear Algebra" }
+        d.check(pdfMoved, "a PDF moves the same way")
+        d.check(d.exists("Linear Algebra, 2 items"), "the folder counts 2 items")
+        await d.snap("filed")
+
+        await d.press("Move Vectors")
+        d.check(d.isEnabled("Move To: Linear Algebra") == false, "not offering the folder it's already in")
+        await d.press("Move To: No Folder")
+        let back = await d.wait(3) { note("Vectors")?.folder == nil }
+        d.check(back, "Move to No Folder takes it out again")
+
+        await d.press("Move Limits")
+        await d.press("Move To: New Folder")
+        let named = await d.wait(3) { d.isEnabled("Confirm New Folder") == false }
+        d.check(named, "Move can make a new folder, waiting for its name")
+        await d.type("Calculus I", into: "New Folder Name")
+        await d.pause(0.5)
+        await d.snap("new folder from move")
+        await d.press("Confirm New Folder")
+        let intoNew = await d.wait(3) { note("Limits")?.folder?.name == "Calculus I" }
+        d.check(intoNew, "and Limits goes into it")
+        d.check(folders.map(\.name) == ["Linear Algebra", "Calculus I"], "new folders go at the end: \(folders.map(\.name))")
+        await d.pause(0.5)
+        await d.snap("two folders")
+    }
+
+    /// Reorder, collapse, rename, New Note Here, and deleting a folder keeps its notes.
+    private func foldersManage() async {
+        await showLibrary()
+        d.check(folders.map(\.name) == ["Algebra", "Calculus"], "starts with Algebra, then Calculus")
+        await d.snap("folders")
+        await d.press("Move Folder Calculus Up")
+        let reordered = await d.wait(3) { folders.map(\.name) == ["Calculus", "Algebra"] }
+        d.check(reordered, "Move Up puts Calculus first: \(folders.map(\.name))")
+        d.check(d.isEnabled("Move Folder Calculus Up") == false, "and the first folder can't move up")
+
+        await d.press("Folder: Calculus")
+        let hidden = await d.wait(3) { !d.exists("Limits") }
+        d.check(hidden, "collapsing Calculus hides what's in it")
+        d.check(d.exists("Vectors"), "but not other folders")
+        await d.snap("collapsed")
+        await d.press("Folder: Calculus")
+        let open = await d.wait(3) { d.exists("Limits") }
+        d.check(open, "and expanding shows it again")
+
+        await d.press("Rename Folder Algebra")
+        let renaming = await d.wait(3) { d.exists("Rename Folder") }
+        d.check(renaming && d.textField("Folder Name") == "Algebra", "Rename starts from the current name")
+        await d.type("Linear Algebra", into: "Folder Name")
+        await d.press("Confirm Folder Name")
+        let renamed = await d.wait(3) { folders.map(\.name) == ["Calculus", "Linear Algebra"] }
+        d.check(renamed, "the folder is renamed: \(folders.map(\.name))")
+
+        await d.press("New Note in Linear Algebra")
+        let created = await d.wait(3) {
+            ((try? context.fetch(FetchDescriptor<Note>())) ?? []).contains { $0.title.isEmpty && $0.folder?.name == "Linear Algebra" }
+        }
+        d.check(created, "New Note Here makes the note in that folder")
+        await showLibrary()
+
+        await d.press("Delete Folder Calculus")
+        let message = "The 1 note and 1 PDF in it move to No Folder. Nothing is deleted but the folder."
+        let asking = await d.wait(3) { d.exists(message) }
+        d.check(asking, "deleting asks first, and says the notes stay")
+        await d.snap("delete")
+        await d.press("Confirm Delete Folder")
+        let deleted = await d.wait(3) { folders.map(\.name) == ["Linear Algebra"] }
+        d.check(deleted, "the folder is gone: \(folders.map(\.name))")
+        d.check(note("Limits") != nil && note("Limits")?.folder == nil, "Limits is kept, in No Folder")
+        d.check(pdfItems.count == 1 && pdfItems.first?.folder == nil, "the PDF is kept, in No Folder")
+        await d.pause(0.5)
+        await d.snap("after delete")
+    }
+
+    private func pdfTouch() async {
+        guard let reader = await openPDF() else { return }
+        await d.press("PDF Make Cards")
+        _ = await d.wait(5) { reader.composer != nil }
+        var last = ""
+        for _ in 0..<1800 {
+            let c = reader.composer
+            let state = "tool=\(reader.tool) side=\(c.map { "\($0.side)" } ?? "-") front=\(c?.front.prefix(40) ?? "") | back=\(c?.back.prefix(40) ?? "") | marks=\(reader.markCounts.draft)"
+            if state != last { print("TOUCH STATE " + state); last = state }
+            await d.pause(0.1)
+        }
+        d.check(true, "touch session over")
+    }
+
+    private func pdfCardCircle() async {
+        guard let reader = await openPDF() else { return }
+        await d.press("PDF Make Cards")
+        let opened = await d.wait(5) { reader.composer != nil && d.exists("Close Composer") }
+        d.check(opened, "Make Cards opens the composer")
+        d.check(reader.tool == .circle, "with the Circle tool")
+        guard let composer = reader.composer else { return }
+        d.check(composer.side == .front, "starting on the front")
+        d.check(d.canvases.isEmpty, "the strip has no writing page until asked for")
+        await d.press("Composer Write")
+        await d.pause(0.5)
+        let pageFrame = { d.canvas.map { $0.convert($0.bounds, to: nil) } }
+        let before = pageFrame()
+        reader.debugCircle(TestPDF.definitionRect.insetBy(dx: -8, dy: -8), onPage: 0)
+        let took = await d.wait(3) { composer.front == TestPDF.definition }
+        d.check(took, "circling puts the printed text on the front: \(composer.front)")
+        await d.pause(0.5)
+        d.check(before != nil && pageFrame() == before,
+                "the writing page doesn't move when text is taken: \(String(describing: before)) → \(String(describing: pageFrame()))")
+        d.check(reader.markCounts.draft == 1, "and marks where it came from")
+        await d.snap("front")
+        await d.press("Composer Back")
+        d.check(composer.side == .back, "tapping the Back side fills the back")
+
+        await d.type("Derivative", into: "Search PDF")
+        await d.press("Run Search")
+        let found = await d.wait(5) { d.exists("Result 1 of 1") && reader.searchResultPage == 2 }
+        d.check(found, "search still works with the composer open (result on page \((reader.searchResultPage ?? -1) + 1))")
+        d.check(reader.composer === composer && composer.front == TestPDF.definition, "and the card is kept")
+        reader.debugCircle(TestPDF.searchRect.insetBy(dx: -6, dy: -6), onPage: 2)
+        let back = await d.wait(3) { composer.back.hasPrefix("Derivative of a sum") }
+        d.check(back, "circling on another page fills the back: \(composer.back)")
+        await d.snap("back")
+
+        d.check(d.isEnabled("PDF Add Card") == true, "a card with both sides can be added")
+        await d.press("PDF Add Card")
+        let added = await d.wait(5) { cards.count == 1 }
+        d.check(added, "Add Card makes the card")
+        guard let card = cards.first else { return }
+        d.check(card.front == TestPDF.definition && card.back.hasPrefix("Derivative of a sum"), "with both sides as taken")
+        d.check(card.answers.isEmpty, "prose on the back isn't checked")
+        d.check(card.pdfSource?.pageIndex == 0 && card.pdfSource?.pdfID == reader.item.id, "and remembers where it came from")
+        d.check(card.set?.title == "Calculus" || card.set != nil, "into a set (\(card.set?.title ?? "-"))")
+        d.check(composer.front.isEmpty && composer.back.isEmpty && composer.side == .front, "the composer starts the next card")
+        d.check(d.exists("Composer: Added to", exact: false), "and says where the card went")
+        let unmarked = await d.wait(3) { reader.markCounts == (0, 0) }
+        d.check(unmarked, "no marks stay on the page once the card is added: \(reader.markCounts)")
+        await d.snap("added")
+    }
+
+    /// Typed front, handwritten math on the back, Check Answer on: the math is the
+    /// answer study checks.
+    /// A side can be skipped.
+    private func pdfCardWriteMath() async {
+        guard let reader = await openPDF() else { return }
+        await d.press("PDF Make Cards")
+        _ = await d.wait(5) { reader.composer != nil }
+        guard let composer = reader.composer else { return }
+        d.check(d.isEnabled("PDF Add Card") == false, "Add Card waits for something on the card")
+        d.check(d.canvases.isEmpty, "no writing page until Write by Hand")
+        await d.type("Differentiate $x^3$.", into: "Composer Text")
+        d.check(composer.front == "Differentiate $x^3$.", "typing fills the front")
+        await d.press("Composer Back")
+        d.check(composer.side == .back, "on the back")
+        await d.press("Composer Write")
+        await d.press("Grow Composer")
+        await d.snap("grown")
+        // Write "3x^2" on the back's page, as handwriting.
+        d.check(d.canvases.count == 1, "the composer's page is on screen")
+        let pageFrame = { d.canvas.map { $0.convert($0.bounds, to: nil) } }
+        let before = pageFrame()
+        d.canvas?.debugReplaceDrawing(TestInk.drawing(["3x^2"], top: 80))
+        let read = await d.wait(30) { !composer.isReading && !composer.writtenText(.back).isEmpty }
+        d.check(read, "the page reads the handwriting")
+        d.check(composer.cardText(.back).hasPrefix("$$") && composer.cardText(.back).contains("3x"),
+                "the back is the math: \(composer.cardText(.back))")
+        d.check(d.exists("Back face"), "shown on the Back side")
+        await d.pause(0.5)
+        d.check(before != nil && pageFrame() == before,
+                "the page doesn't move when the writing is read: \(String(describing: before)) → \(String(describing: pageFrame()))")
+        _ = await d.wait(3) { d.isEnabled("PDF Add Card") == true }
+        await d.pause(1.5)
+        await d.snap("math")
+        await d.press("Check Answer")
+        await d.press("PDF Add Card")
+        _ = await d.wait(5) { cards.count == 1 }
+        guard let card = cards.first else {
+            d.check(false, "no card was made")
             return
         }
-        d.check(card.frontImage != nil && card.front.isEmpty, "the front is the picture of the page")
-        d.check(card.back == note.text, "the back is the written math")
         let answer = card.answers.first?.latex ?? ""
-        d.check(card.answers.count == 1 && answer.contains("3x"), "the written math is the answer to check: \(answer)")
-        d.check(PDFStore.answer(in: "a quadratic $x^2$") == nil && PDFStore.answer(in: "$a$ and $b$") == nil
-                && PDFStore.answer(in: "$x$") == "x", "only a note that is just math becomes an answer")
-        if let swappedCard = try? PDFStore.makeCards(from: [note], in: set, swapped: true, context: context).first {
-            d.check(swappedCard.answers.isEmpty && swappedCard.backImage != nil, "with the picture on the back, nothing is checked")
-            context.delete(swappedCard)
-        }
+        d.check(card.answers.count == 1 && answer.contains("3x"), "with Check Answer on, the written math is the answer: \(answer)")
+        d.check(card.pdfSource == nil, "nothing was taken from the page, so no source")
 
-        let session = StudySession(set: set, context: context, answerSource: .lastLine)
+        // Skip the front: only a back.
+        d.check(composer.side == .front, "back on the front for the next card")
+        await d.press("Composer Back")
+        reader.debugCircle(TestPDF.definitionRect.insetBy(dx: -8, dy: -8), onPage: 0)
+        _ = await d.wait(3) { !composer.back.isEmpty && d.isEnabled("PDF Add Card") == true }
+        await d.press("PDF Add Card")
+        let second = await d.wait(5) { cards.count == 2 }
+        d.check(second && cards.last?.front.isEmpty == true && cards.last?.back == TestPDF.definition,
+                "a skipped front leaves it to fill in later")
+
+        let session = StudySession(set: card.set!, context: context)
         session.page.drawing = TestInk.drawing(["3x^2"])
         _ = await d.wait(10) { !session.page.lines.isEmpty }
         session.reveal()
-        let checked = await d.wait(30) {
+        _ = await d.wait(30) {
             if case .correct = session.check { true } else if case .incorrect = session.check { true } else { false }
         }
-        if case .correct(let latex) = session.check {
-            d.check(true, "study marks a matching written answer correct (\(latex))")
+        if case .correct = session.check {
+            d.check(true, "study marks a matching written answer correct")
         } else {
-            d.check(false, "study check: \(String(describing: session.check)) (finished: \(checked))")
+            d.check(false, "study check: \(String(describing: session.check))")
         }
     }
 
-    private func openPDFForMath() async -> PDFReaderController? {
-        if d.exists("Notes") { await d.press("Notes") }
-        await d.press("PDF: Calculus")
-        let open = await d.wait(10) { d.pdfReader?.item.title == "Calculus" && d.exists("Page", exact: false) }
-        d.check(open, "the PDF opens")
+    /// Writing, switching sides, Clear, and Add Card leave no ink, line boxes, or PDF marks
+    /// behind on a side that was cleared.
+    private func pdfCardClear() async {
+        guard let reader = await openPDF() else { return }
+        await d.press("PDF Make Cards")
+        _ = await d.wait(5) { reader.composer != nil }
+        guard let composer = reader.composer else { return }
+        await d.press("Composer Write")
+        await d.press("Grow Composer")
+        let boxes = { d.canvas.map { canvas in (canvas.drawing.strokes.count, d.boxColors(of: canvas)) } }
+
+        reader.debugCircle(TestPDF.definitionRect.insetBy(dx: -8, dy: -8), onPage: 0)
+        d.canvas?.debugReplaceDrawing(TestInk.drawing(["2x=8"], top: 80))
+        _ = await d.wait(30) { !composer.isReading && !composer.writtenText(.front).isEmpty }
         await d.pause(1)
-        return d.pdfReader
+        await d.snap("front-written")
+        d.check(boxes()?.1.isEmpty == false, "the front's writing has boxes: \(String(describing: boxes()))")
+        d.check(reader.markCounts.draft == 1, "the circle is marked on the PDF")
+
+        await d.press("Composer Back")
+        await d.pause(1)
+        await d.snap("back-blank")
+        d.check(boxes().map { $0.0 == 0 && $0.1.isEmpty } == true, "the back starts blank: \(String(describing: boxes()))")
+
+        await d.press("Composer Front")
+        await d.pause(1)
+        d.check(boxes()?.0 ?? 0 > 0, "the front's writing is still there going back")
+        await d.press("Clear Side")
+        await d.pause(1.5)
+        await d.snap("front-cleared")
+        d.check(boxes().map { $0.0 == 0 && $0.1.isEmpty } == true, "Clear leaves no ink or boxes: \(String(describing: boxes()))")
+        d.check(composer.cardText(.front).isEmpty, "the front is empty: \(composer.cardText(.front))")
+        d.check(reader.markCounts.draft == 0, "Clear takes the circle's mark off the PDF: \(reader.markCounts)")
+
+        // Write again after Clear: the new page reads, and old boxes don't come back.
+        d.canvas?.debugReplaceDrawing(TestInk.drawing(["x=4"], top: 80))
+        _ = await d.wait(30) { !composer.isReading && !composer.writtenText(.front).isEmpty }
+        await d.pause(1)
+        d.check(boxes()?.1.count == 1, "only the new writing has a box: \(String(describing: boxes()))")
+        await d.press("Composer Back")
+        d.canvas?.debugReplaceDrawing(TestInk.drawing(["3x^2"], top: 80))
+        _ = await d.wait(30) { !composer.isReading && !composer.writtenText(.back).isEmpty }
+        _ = await d.wait(3) { d.isEnabled("PDF Add Card") == true }
+        await d.press("PDF Add Card")
+        _ = await d.wait(5) { cards.count == 1 }
+        await d.pause(1.5)
+        await d.snap("after-add")
+        d.check(composer.side == .front && boxes().map { $0.0 == 0 && $0.1.isEmpty } == true,
+                "the next card starts on a blank front: \(String(describing: boxes()))")
+        await d.press("Composer Back")
+        await d.pause(1)
+        d.check(boxes().map { $0.0 == 0 && $0.1.isEmpty } == true, "and a blank back: \(String(describing: boxes()))")
+    }
+
+    /// Selected text goes on the card too; circling where there's no text says so;
+    /// Write by Hand opens and hides; the composer closes.
+    private func pdfCardSelection() async {
+        guard let reader = await openPDF() else { return }
+        d.check(reader.composer == nil, "no composer at first")
+        let selected = reader.debugSelect(TestPDF.searchWord)
+        d.check(selected, "text is selected")
+        let offered = await d.wait(3) { d.exists("Add Selection to Card") }
+        d.check(offered, "a selection can go on a card")
+        await d.press("Add Selection to Card")
+        let opened = await d.wait(5) { reader.composer?.front == TestPDF.searchWord }
+        d.check(opened, "it starts a card with the selection on the front: \(reader.composer?.front ?? "-")")
+        guard let composer = reader.composer else { return }
+        d.check(reader.markCounts.draft == 1, "marked as taken")
+        await d.press("Edit Front Text")
+        let editing = await d.wait(3) { d.exists("Done Editing") }
+        d.check(editing, "Edit shows the front's text to type or fix")
+        await d.pause(0.5)
+        await d.snap("edit")
+        await d.press("Done Editing")
+        let edited = await d.wait(3) { !d.exists("Done Editing") }
+        d.check(edited, "and Done puts it away")
+
+        await d.press("Composer Back")
+        d.check(composer.side == .back, "the Back side can be picked directly")
+        reader.startCard()
+        reader.debugCircle(CGRect(x: 300, y: 600, width: 200, height: 80), onPage: 2)
+        let told = await d.wait(3) { d.exists("Composer: No text there", exact: false) }
+        d.check(told, "circling where there's no text says so")
+        d.check(composer.back.isEmpty, "and adds nothing")
+
+        d.check(d.canvases.isEmpty, "the strip alone covers little of the page")
+        await d.snap("collapsed")
+        await d.press("Composer Write")
+        let writing = await d.wait(3) { d.canvases.count == 1 }
+        d.check(writing, "Write by Hand opens a page to write on")
+        await d.press("Composer Write")
+        let hidden = await d.wait(3) { d.canvases.isEmpty }
+        d.check(hidden, "and pressing it again hides it")
+        await d.press("Close Composer")
+        let closed = await d.wait(3) { reader.composer == nil }
+        d.check(closed, "Close ends the card")
+        d.check(reader.markCounts.draft == 0, "and clears its marks")
+        d.check(cards.isEmpty, "without adding it")
+        d.check(reader.tool == .select, "back to Select")
+    }
+
+    /// Study's Show in PDF shows the card's page over study, then study carries on.
+    private func pdfCardShowInPDF() async {
+        let shown = await d.wait(8) { d.exists("Show Answer") }
+        d.check(shown, "studying shows the card")
+        d.check(!d.exists("Show in PDF"), "the source isn't offered before revealing")
+        await d.press("Show Answer")
+        let offered = await d.wait(5) { d.exists("Show in PDF") }
+        d.check(offered, "revealing offers Show in PDF")
+        await d.press("Show in PDF")
+        let opened = await d.wait(8) { d.exists("Source: Calculus, page 3") }
+        d.check(opened, "it shows the card's page of the PDF")
+        await d.pause(1)
+        await d.snap("source")
+        await d.press("Close Source")
+        let back = await d.wait(5) { !d.exists("Source: Calculus", exact: false) && d.exists("Rate Good") }
+        d.check(back, "closing returns to the card, still revealed")
     }
 }
 
@@ -1445,3 +1891,26 @@ extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 #endif
+
+
+/// A math server for scenarios: answers with fixed LaTeX (or fails) and keeps the pictures.
+@MainActor
+final class StandInMathServer: PrintedMathReading, @unchecked Sendable {
+    var latex: String
+    var delay: TimeInterval = 0
+    var failure: PrintedMathError?
+    private(set) var pictures: [Data] = []
+
+    init(latex: String) { self.latex = latex }
+
+    nonisolated func latex(fromPNG png: Data) async throws -> String {
+        try await answer(png)
+    }
+
+    private func answer(_ png: Data) async throws -> String {
+        pictures.append(png)
+        if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+        if let failure { throw failure }
+        return latex
+    }
+}

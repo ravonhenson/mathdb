@@ -129,6 +129,27 @@ struct StudyQueueTests {
         #expect(queue.counts == .init(new: 3, learning: 0, review: 7))
     }
 
+    @Test func combinedSetsAreInterleaved() {
+        var settings = StudySettings()
+        settings.newCardsPerDay = 2
+        let a = (0..<3).map { card($0, .new) }
+        let b = (0..<3).map { card($0, .new) }
+        let reviewA = card(5, CardSchedule(phase: .review, due: morning))
+        let reviewB = card(5, CardSchedule(phase: .review, due: morning))
+        let queueA = StudyQueue(cards: a + [reviewA], settings: settings, now: morning, calendar: utc)
+        let queueB = StudyQueue(cards: b + [reviewB], settings: settings, now: morning, calendar: utc)
+        var queue = StudyQueue.combined([queueA, queueB])
+        #expect(queue.counts == StudyQueue.Counts(new: 4, learning: 0, review: 2), "each set keeps its own limit")
+        var shown: [UUID] = []
+        while let next = queue.next(now: morning) {
+            shown.append(next.id)
+            queue.answered(next.id, now: CardSchedule(phase: .review, due: morning.addingTimeInterval(86_400 * 3)))
+        }
+        let newShown = shown.filter { id in (a + b).contains { $0.id == id } }
+        #expect(newShown == [a[0].id, b[0].id, a[1].id, b[1].id], "new cards take turns between the sets")
+        #expect(shown.count == 6)
+    }
+
     @Test func learningComesFirstWhenDueAndAheadWhenNothingElse() {
         let review = card(0, CardSchedule(phase: .review, due: morning))
         let learning = card(1, CardSchedule(phase: .learning, due: morning.addingTimeInterval(300)))

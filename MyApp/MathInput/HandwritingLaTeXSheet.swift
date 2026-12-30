@@ -90,12 +90,6 @@ struct HandwritingLaTeXSheet: View {
                 }
             }
             .disabled(latex.isEmpty || isRecognizing)
-            .scenarioControl("Use Written Math", enabled: !latex.isEmpty && !isRecognizing) { insert(replacing: true) }
-            #if DEBUG
-            // Scenarios "write" a test ink line (by name) into the canvas.
-            Color.clear.frame(width: 0, height: 0)
-                .scenarioTextField("Write Math Ink", text: Binding(get: { "" }, set: { drawing = TestInk.drawing([$0]); canvasID += 1 }))
-            #endif
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
