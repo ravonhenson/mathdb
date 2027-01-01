@@ -71,6 +71,52 @@ enum TestPDF {
         return url
     }
 
+    /// A small book written out by hand, for what the renderer above can't make: a table
+    /// of contents and printed page numbers (i, ii, 1, 2, 3). Page ii is a "scan" (shapes,
+    /// no text); page 2 breaks "cross product" over a line and hyphenates "vectors".
+    static let bookPages = [["Preface", "How to read this book."], [], ["Chapter 1 Vectors", "A vector has a length."],
+                            ["1.1 Products", "Take the cross", "product of two vec-", "tors in space."], ["Chapter 2 Matrices", "A matrix acts on a vector."]]
+
+    static func bookData() -> Data {
+        var objects = ["<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D /St 1 >>] >> >>"]
+        let firstPage = 9
+        let kids = bookPages.indices.map { "\(firstPage + $0 * 2) 0 R" }.joined(separator: " ")
+        objects.append("<< /Type /Pages /Count \(bookPages.count) /Kids [\(kids)] >>")
+        objects.append("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+        func dest(_ page: Int) -> String { "/Dest [\(firstPage + page * 2) 0 R /Fit]" }
+        objects.append("<< /Type /Outlines /First 5 0 R /Last 8 0 R /Count 4 >>")
+        objects.append("<< /Title (Preface) /Parent 4 0 R /Next 6 0 R \(dest(0)) >>")
+        objects.append("<< /Title (Chapter 1 Vectors) /Parent 4 0 R /Prev 5 0 R /Next 8 0 R /First 7 0 R /Last 7 0 R /Count 1 \(dest(2)) >>")
+        objects.append("<< /Title (1.1 Products) /Parent 6 0 R \(dest(3)) >>")
+        objects.append("<< /Title (Chapter 2 Matrices) /Parent 4 0 R /Prev 6 0 R \(dest(4)) >>")
+        for (index, lines) in bookPages.enumerated() {
+            objects.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents \(firstPage + index * 2 + 1) 0 R >>")
+            let content = lines.isEmpty ? "0.3 g 100 300 400 200 re f 150 550 120 60 re f"
+                : "BT /F1 20 Tf 26 TL 72 700 Td " + lines.map { "(\($0)) Tj T*" }.joined(separator: " ") + " ET"
+            objects.append("<< /Length \(content.utf8.count) >>\nstream\n\(content)\nendstream")
+        }
+        var file = "%PDF-1.4\n"
+        var offsets: [Int] = []
+        for (index, object) in objects.enumerated() {
+            offsets.append(file.utf8.count)
+            file += "\(index + 1) 0 obj\n\(object)\nendobj\n"
+        }
+        let table = file.utf8.count
+        file += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+            + offsets.map { String(format: "%010d 00000 n \n", $0) }.joined()
+            + "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(table)\n%%EOF\n"
+        return Data(file.utf8)
+    }
+
+    /// Imports the book above.
+    @MainActor
+    @discardableResult
+    static func importBook(title: String, into context: ModelContext) throws -> PDFItem {
+        let url = file(title: title)
+        try bookData().write(to: url)
+        return try PDFStore.importFile(at: url, into: context)
+    }
+
     /// A file named .pdf that isn't one.
     static func brokenFile() -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)-broken.pdf")
@@ -84,5 +130,31 @@ enum TestPDF {
     static func importPDF(title: String, into context: ModelContext) throws -> PDFItem {
         try PDFStore.importFile(at: file(title: title), into: context)
     }
+
+    /// As long and as mathematical as Claude's real ones.
+    static let longAnswer = #"""
+        The cross product of two vectors gives a new vector **perpendicular to both**. Its length is the area of the parallelogram they span:
+
+        $$\|\mathbf{P}\times\mathbf{Q}\| = \|\mathbf{P}\|\,\|\mathbf{Q}\|\sin\alpha$$
+
+        **In components**
+
+        $$\mathbf{P}\times\mathbf{Q} = \begin{bmatrix} P_yQ_z - P_zQ_y \\ P_zQ_x - P_xQ_z \\ P_xQ_y - P_yQ_x \end{bmatrix}$$
+
+        Two things to notice:
+
+        1. Each component leaves out its own axis: the $x$ component uses only $y$ and $z$.
+        2. Swapping the vectors flips the sign, so $\mathbf{Q}\times\mathbf{P} = -(\mathbf{P}\times\mathbf{Q})$.
+
+        To see why it's perpendicular, take the dot product with $\mathbf{P}$:
+
+        $$\mathbf{P}\cdot(\mathbf{P}\times\mathbf{Q}) = P_x(P_yQ_z - P_zQ_y) + P_y(P_zQ_x - P_xQ_z) + P_z(P_xQ_y - P_yQ_x) = 0$$
+
+        Every term appears twice with opposite signs, so they cancel. The same works for $\mathbf{Q}$.
+
+        ---
+
+        The book defines it on p. 2; the area reading is my addition. Want to try one with numbers?
+        """#
 }
 #endif

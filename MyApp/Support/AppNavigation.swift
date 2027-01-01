@@ -6,6 +6,8 @@ import Observation
 @MainActor
 @Observable
 final class AppNavigation {
+    /// An open PDF has the whole screen: no tabs, no status bar.
+    var isFullScreen = false
     /// A tab to switch to; cleared once switched.
     var requestedTab: ContentView.Destination?
     /// A note to open in Notes; cleared once opened.

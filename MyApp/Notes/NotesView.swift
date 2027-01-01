@@ -114,7 +114,7 @@ struct NotesView: View {
                 pdfPendingDeletion = nil
             }
         } message: {
-            Text("This deletes the PDF and your writing on it. Cards made from it stay.")
+            Text("This deletes the PDF, your writing on it, its highlights and postils, and its conversations with Claude. Cards made from it stay.")
         }
         .task {
             openRequestedNote()
@@ -551,16 +551,26 @@ private enum FolderEditor {
 private struct PDFRow: View {
     let pdf: PDFItem
 
+    /// "566 pages · 12 postils".
+    private var detail: String {
+        let pages = pdf.pageCount == 1 ? "1 page" : "\(pdf.pageCount) pages"
+        return switch pdf.postils.count {
+        case 0: pages
+        case 1: "\(pages) · 1 postil"
+        case let count: "\(pages) · \(count) postils"
+        }
+    }
+
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
                 Text(pdf.displayTitle)
                     .font(.headline)
                     .lineLimit(1)
-                Text(pdf.pageCount == 1 ? "1 page" : "\(pdf.pageCount) pages")
-                .lineLimit(1)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                Text(detail)
+                    .lineLimit(1)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
         } icon: {
             Image(systemName: "doc.richtext")

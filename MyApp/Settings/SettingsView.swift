@@ -67,12 +67,14 @@ struct SettingsView: View {
                 } header: {
                     Text("Handwriting")
                 } footer: {
-                    Text("Your handwriting never leaves this device. Time, grade, and the recognized answer are always kept.")
+                    Text("Your handwriting stays on this iPad, unless you include it in a conversation with Claude. Time, grade, and the recognized answer are always kept.")
                 }
 
                 samplesSection
 
                 mathServerSection
+
+                ClaudeSettingsSection()
 
                 #if DEBUG
                 Section {

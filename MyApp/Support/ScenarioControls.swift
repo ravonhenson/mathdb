@@ -71,8 +71,11 @@ private struct ScenarioControlModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         #if DEBUG
-        let _ = ScenarioControls.register(label, .init(enabled: enabled, selected: selected, action: action, owner: owner))
-        content.onDisappear { ScenarioControls.remove(label, owner: owner) }
+        let entry = ScenarioControls.Entry(enabled: enabled, selected: selected, action: action, owner: owner)
+        let _ = ScenarioControls.register(label, entry)
+        // A list can take a row away and bring it back as it was.
+        content.onAppear { ScenarioControls.register(label, entry) }
+            .onDisappear { ScenarioControls.remove(label, owner: owner) }
         #else
         content
         #endif

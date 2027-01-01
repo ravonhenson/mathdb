@@ -1,6 +1,8 @@
 import Foundation
+import MathDBCore
 import OSLog
 import PDFKit
+import PencilKit
 import UIKit
 
 /// Reads a picture of printed math into LaTeX. On the server (see backend/), because a
@@ -137,26 +139,57 @@ private enum WarmUp {
 }
 
 extension PDFStore {
+    /// A page's picture, several times smaller, for sending.
+    @concurrent
+    nonisolated static func jpeg(fromPNG png: Data) async throws -> Data {
+        guard let jpeg = UIImage(data: png)?.jpegData(compressionQuality: 0.8) else { throw BookLookupError.unreadable }
+        return jpeg
+    }
+
     /// A picture of part of a page (`rect` in page space), on white, for reading as math.
     /// Rendered at `scale` (3: about 216 dpi), and no more than `maxSide` pixels a side.
-    static func png(of rect: CGRect, on page: PDFPage, scale: CGFloat = 3, maxSide: CGFloat = 2048) -> Data? {
+    /// `ink` (as `PDFItem.pageInk` keeps it) is drawn on top; nil leaves handwriting out.
+    nonisolated static func png(of rect: CGRect, on page: PDFPage, scale: CGFloat = 3, maxSide: CGFloat = 2048,
+                                ink: PKDrawing? = nil) -> Data? {
         let rect = rect.intersection(page.bounds(for: .cropBox)).integral
         guard rect.width >= 4, rect.height >= 4 else { return nil }
+        // The page as printed: a highlight or outline over math could be misread.
+        let marks = page.annotations.filter { $0.shouldDisplay && $0.userName?.hasPrefix(markPrefix) == true }
+        marks.forEach { $0.shouldDisplay = false }
+        defer { marks.forEach { $0.shouldDisplay = true } }
+        // `rect` in the crop box as it's shown: from its own origin, and turned if the page is.
+        let transform = page.transform(for: .cropBox)
+        let boxRect = rect.applying(transform)
+        let shown = page.bounds(for: .cropBox).applying(transform)
         let format = UIGraphicsImageRendererFormat()
-        format.scale = min(scale, maxSide / max(rect.width, rect.height))
+        format.scale = min(scale, maxSide / max(boxRect.width, boxRect.height))
         format.opaque = true
-        let image = UIGraphicsImageRenderer(size: rect.size, format: format).image { context in
+        let image = UIGraphicsImageRenderer(size: boxRect.size, format: format).image { context in
             UIColor.white.setFill()
-            context.fill(CGRect(origin: .zero, size: rect.size))
+            context.fill(CGRect(origin: .zero, size: boxRect.size))
             let cg = context.cgContext
             // Page space is y-up; the image is y-down.
-            cg.translateBy(x: 0, y: rect.height)
+            cg.saveGState()
+            cg.translateBy(x: 0, y: boxRect.height)
             cg.scaleBy(x: 1, y: -1)
             // `draw(with:to:)` draws the crop box from its own origin, which on many
             // real PDFs isn't the page's (0, 0), so move `rect` into the box's space.
-            let boxRect = rect.applying(page.transform(for: .cropBox))
             cg.translateBy(x: -boxRect.minX, y: -boxRect.minY)
             page.draw(with: .cropBox, to: cg)
+            cg.restoreGState()
+            if let ink, !ink.strokes.isEmpty {
+                // Ink is kept from the shown box's top left, in units that make the box as
+                // wide as the media box (`PDFReaderController.scale`).
+                let factor = shown.width / page.bounds(for: .mediaBox).width
+                let part = CGRect(x: boxRect.minX - shown.minX, y: shown.maxY - boxRect.maxY,
+                                  width: boxRect.width, height: boxRect.height)
+                // Light: PencilKit turns dark ink white in Dark Mode.
+                UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+                    ink.transformed(using: CGAffineTransform(scaleX: factor, y: factor))
+                        .image(from: part, scale: format.scale)
+                        .draw(in: CGRect(origin: .zero, size: boxRect.size))
+                }
+            }
         }
         return image.pngData()
     }

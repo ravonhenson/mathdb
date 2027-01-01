@@ -1,3 +1,4 @@
+import MathDBCore
 import PDFKit
 import SwiftData
 import SwiftUI
@@ -16,6 +17,10 @@ struct PDFSourceSheet: View {
         _pdfs = Query(filter: #Predicate<PDFItem> { $0.id == id })
     }
 
+    private func pageNumber(in pdf: PDFItem) -> BookPageNumber {
+        BookPageNumber(index: source.pageIndex, label: PDFStore.document(for: pdf)?.page(at: source.pageIndex)?.label)
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -29,7 +34,7 @@ struct PDFSourceSheet: View {
                         .scenarioControl("Source PDF Deleted") {}
                 }
             }
-            .navigationTitle(pdfs.first.map { "\($0.displayTitle), page \(source.pageIndex + 1)" } ?? "Source")
+            .navigationTitle(pdfs.first.map { "\($0.displayTitle), page \(pageNumber(in: $0).short)" } ?? "Source")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

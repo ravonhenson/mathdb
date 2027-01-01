@@ -28,6 +28,10 @@ The words mathdb's code uses, each with one meaning.
 | **Study day** | A day that starts at 4 AM; due dates and daily limits count in study days. | `StudyDay` |
 | **Queue** | One session's cards in order: due learning steps, then reviews mixed with new cards. | `StudyQueue` |
 | **Review log** | One rating of one card, with time spent and the schedule before, for undo and history. | `ReviewLog` (app) |
+| **Mark** | A highlight kept on a PDF page. Not the outlines of the card being made or of the part Claude is asked about. | `PDFMark` (app) |
+| **Postil** | A little note linked to some text in a PDF or to a whole page of it. Typed, handwritten, or both. | `Postil` (app) |
+| **Workspace** | Which of the book, its postils and Claude show, and how they're arranged. | `Workspace` |
+| **Reader tools** | What Claude can do with the reader's cards and postils. | `ReaderTools`, `ReaderToolbox` (app) |
 
 Ink is the single source of truth. Readings, the document, and a note's summary are
 derived from it and can always be rebuilt.

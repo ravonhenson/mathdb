@@ -6,6 +6,7 @@ import PencilKit
 import SwiftData
 import SwiftUI
 import UIKit
+import WebKit
 
 /// End-to-end scenarios on the real app (tabs, note editor, card mode, sets, study),
 /// driven through accessibility and the canvas's tap handling (`ScenarioDriver`).
@@ -47,6 +48,22 @@ enum UIScenario: String, CaseIterable {
     case pdfSearch = "pdf-search"
     case pdfRenameDelete = "pdf-rename-delete"
     case pdfInk = "pdf-ink"
+    case pdfErase = "pdf-erase"
+    case pdfHighlight = "pdf-highlight"
+    case pdfPostil = "pdf-postil"
+    case pdfTools = "pdf-tools"
+    case pdfWorkspace = "pdf-workspace"
+    /// For tools/touch: waits while real touches make and open postils.
+    case pdfPostilTouch = "pdf-postil-touch"
+    case pdfAsk = "pdf-ask"
+    case pdfBook = "pdf-book"
+    case pdfChat = "pdf-chat"
+    /// Not in the suite: the Linear Algebra PDF open with Claude connected, for tools/touch.
+    case pdfChatTouch = "pdf-chat-touch"
+    /// Not in the suite: the small book left open for tools/touch to look things up in.
+    case pdfBookTouch = "pdf-book-touch"
+    /// Not in the suite: the Calculus PDF left open for tools/touch to write on, erase, and ask about.
+    case pdfEraseTouch = "pdf-erase-touch"
     case pdfCardCircle = "pdf-card-circle"
     /// Not in the suite: opens the Calculus PDF making a card, then only reports what the
     /// card holds, so a UI test outside the app can drive it with real touches.
@@ -184,6 +201,10 @@ struct UIScripts {
         HandwritingSamples.defaults.set(scenario.startsWithSamplesOn, forKey: HandwritingSamples.Key.enabled)
         HandwritingSamples.directory = FileManager.default.temporaryDirectory
             .appending(path: "scenario-samples-\(UUID().uuidString)", directoryHint: .isDirectory)
+        // Never the user's Claude key, or Anthropic.
+        ClaudeAccount.shared.service = "com.ravonhenson.mathdb.claude.scenario"
+        ClaudeAccount.shared.disconnect()
+        StandInClaude.install()
         PDFStore.directory = FileManager.default.temporaryDirectory
             .appending(path: "scenario-pdfs-\(UUID().uuidString)", directoryHint: .isDirectory)
 
@@ -311,7 +332,10 @@ struct UIScripts {
             let pdf = try? TestPDF.importPDF(title: "Calculus", into: context)
             pdf?.folder = folder
             _ = try? TestPDF.importPDF(title: "Jane Doe - Real Analysis, 2nd Edition (2020)", into: context)
-        case .pdfPages, .pdfSearch, .pdfInk, .pdfRenameDelete, .pdfCardCircle, .pdfTouch, .pdfCardWriteMath, .pdfCardClear, .pdfCardSelection,
+        case .pdfBook, .pdfBookTouch, .pdfAsk, .pdfChat, .pdfChatTouch, .pdfPostil, .pdfPostilTouch, .pdfTools, .pdfWorkspace:
+            _ = try? TestPDF.importBook(title: "Linear Algebra", into: context)
+            _ = try? TestPDF.importPDF(title: "Calculus", into: context)
+        case .pdfPages, .pdfSearch, .pdfInk, .pdfErase, .pdfHighlight, .pdfEraseTouch, .pdfRenameDelete, .pdfCardCircle, .pdfTouch, .pdfCardWriteMath, .pdfCardClear, .pdfCardSelection,
              .pdfCardReadMath, .pdfCardReadMathLive:
             _ = try? TestPDF.importPDF(title: "Calculus", into: context)
         }
@@ -353,6 +377,28 @@ struct UIScripts {
         case .pdfSearch: await pdfSearch()
         case .pdfRenameDelete: await pdfRenameDelete()
         case .pdfInk: await pdfInk()
+        case .pdfErase: await pdfErase()
+        case .pdfHighlight: await pdfHighlight()
+        case .pdfPostil: await pdfPostil()
+        case .pdfTools: await pdfTools()
+        case .pdfWorkspace: await pdfWorkspace()
+        case .pdfAsk: await pdfAsk()
+        case .pdfBook: await pdfBook()
+        case .pdfChat: await pdfChat()
+        case .pdfChatTouch:
+            await openPDF("Linear Algebra")
+            StandInClaude.answer = TestPDF.longAnswer
+            try? await ClaudeAccount.shared.connect(StandInClaude.goodKey)
+            await d.pause(600)
+            d.check(true, "touch session over")
+        case .pdfBookTouch, .pdfPostilTouch:
+            await openPDF("Linear Algebra")
+            await d.pause(600)
+            d.check(true, "touch session over")
+        case .pdfEraseTouch:
+            await openPDF()
+            await d.pause(600)
+            d.check(true, "touch session over")
         case .pdfCardCircle: await pdfCardCircle()
         case .pdfTouch: await pdfTouch()
         case .foldersCreateMove: await foldersCreateMove()
@@ -1340,7 +1386,8 @@ extension UIScripts {
         await d.type("zebra", into: "Search PDF")
         await d.press("Run Search")
         await d.pause(0.5)
-        d.check(reader.searchResults.isEmpty && !d.exists("Result", exact: false), "a missing word finds nothing")
+        d.check(reader.searchResults.hits.isEmpty && !d.exists("Result ", exact: false), "a missing word finds nothing")
+        d.check(d.exists("Not Found"), "and says so")
     }
 
     private func pdfRenameDelete() async {
@@ -1407,6 +1454,833 @@ extension UIScripts {
         }
         await d.press("Select Tool")
         d.check(d.pdfReader?.pdfView.isInMarkupMode == false, "Select turns writing off")
+    }
+
+    /// The eraser removes strokes, one undo step per drag however many it reaches; works on
+    /// pages that scroll in later; is saved; and the Pencil double-tap goes to it and back.
+    private func pdfErase() async {
+        guard let reader = await openPDF() else { return }
+        await d.press("Pen Tool")
+        _ = await d.wait(5) { reader.debugVisibleCanvasPages.contains(0) }
+        var ink = TestInk.drawing(["x=4"])
+        ink.transform(using: CGAffineTransform(translationX: 72, y: 300))
+        d.check(reader.debugDraw(ink, onPage: 0), "ink is drawn on page 1")
+        let total = reader.ink(onPage: 0).strokes.count
+        let strokes = { (page: Int) in reader.ink(onPage: page).strokes.count }
+        d.check(total >= 3, "several strokes to erase: \(total)")
+        d.check(!reader.debugBeginErasing(onPage: 0), "the Pen doesn't erase")
+
+        await d.press("Eraser Tool")
+        d.check(reader.tool == .eraser && reader.pdfView.isInMarkupMode, "Eraser works on the pages' ink")
+        await d.snap("eraser")
+        d.check(reader.debugBeginErasing(onPage: 0), "page 1, already showing, has the eraser")
+        reader.debugEraseStroke(onPage: 0)
+        await d.pause(0.3)
+        reader.debugEraseStroke(onPage: 0)
+        let erased = await d.wait(3) { strokes(0) == total - 2 }
+        d.check(erased, "one drag erases two strokes: \(strokes(0)) of \(total) left")
+        await d.snap("erased")
+
+        await d.press("PDF Undo")
+        let undone = await d.wait(3) { strokes(0) == total }
+        d.check(undone, "one Undo brings both back: \(strokes(0))")
+        await d.press("PDF Redo")
+        let redone = await d.wait(3) { strokes(0) == total - 2 }
+        d.check(redone, "one Redo erases both again: \(strokes(0))")
+        d.check(reader.debugBeginErasing(onPage: 0), "another drag begins")
+        reader.debugEraseStroke(onPage: 0)
+        _ = await d.wait(3) { strokes(0) == total - 3 }
+        await d.press("PDF Undo")
+        let separate = await d.wait(3) { strokes(0) == total - 2 }
+        d.check(separate, "a second drag is its own step: \(strokes(0))")
+
+        // A page whose canvas is made while the eraser is already picked.
+        reader.go(toPage: 3)
+        let later = await d.wait(5) { reader.debugVisibleCanvasPages.contains(3) }
+        d.check(later && reader.debugBeginErasing(onPage: 3), "a page scrolled to later has the eraser")
+
+        // Double-tap, from each tool and back.
+        for tool in [PDFReaderController.Tool.select, .pen, .ask] {
+            await d.press("\(tool.title) Tool")
+            reader.debugPencilDoubleTap()
+            d.check(reader.tool == .eraser, "a double-tap in \(tool.title) picks the eraser")
+            reader.debugPencilDoubleTap()
+            d.check(reader.tool == tool, "another goes back to \(tool.title)")
+        }
+        await d.press("PDF Make Cards")
+        _ = await d.wait(5) { d.exists("Composer Write") }
+        await d.press("Composer Write")
+        await d.pause(0.5)
+        reader.debugPencilDoubleTap()
+        d.check(reader.tool == .circle, "with the card's writing page open, a double-tap is that page's")
+        await d.press("Composer Write")
+        await d.pause(0.5)
+        reader.debugPencilDoubleTap()
+        d.check(reader.tool == .eraser, "with it closed, the reader's again")
+        reader.closeComposer()
+        reader.debugPencilDoubleTap()
+        d.check(reader.tool == .select, "after the card is closed it doesn't go back to Circle")
+
+        // Saved.
+        await d.pause(1.5)
+        if let item = pdfItems.first {
+            let fresh = PDFReaderController(item: item, context: context)
+            d.check(fresh.ink(onPage: 0).strokes.count == total - 2, "a fresh reader has the erased ink gone, the rest kept")
+            fresh.close()
+        }
+    }
+
+    /// The lookup interface itself (contents, pages, search), then Contents, printed page
+    /// numbers, and the results list in the reader.
+    private func pdfBook() async {
+        guard let reader = await openPDF("Linear Algebra") else { return }
+        let book: any BookLookup = reader.book
+        do {
+            let outline = try await book.outline()
+            d.check(outline.map(\.title) == ["Preface", "Chapter 1 Vectors", "1.1 Products", "Chapter 2 Matrices"]
+                    && outline.map(\.depth) == [0, 0, 1, 0], "the book's own contents: \(outline.map(\.title))")
+            d.check(outline.map { $0.page?.short } == ["i", "1", "2", "3"], "with printed pages: \(outline.map { $0.page?.short ?? "-" })")
+            let page = try await book.page(at: 3)
+            d.check(page.number.index == 3 && page.number.printed == "2" && page.text?.contains("Take the cross") == true,
+                    "a page's text and both its numbers: \(page.number)")
+            let picture = UIImage(data: page.picture)
+            d.check((picture?.size.height ?? 0) > 1500, "and a sharp picture: \(picture?.size ?? .zero)")
+            let scan = try await book.page(at: 1)
+            d.check(scan.text == nil && UIImage(data: scan.picture) != nil && scan.textOrNote.contains("no text"),
+                    "a scanned page gives its picture and says there's no text")
+            let found = try await book.search("cross product", limit: 10)
+            d.check(found.total == 1 && found.hits.first?.page.printed == "2" && found.pagesWithoutText == 1,
+                    "search finds a phrase over a line break: \(found.hits.map(\.snippet))")
+            let vectors = try await book.search("vector", limit: 2)
+            d.check(vectors.hits.count == 2 && vectors.total == 4, "the limit keeps the total: \(vectors.hits.count) of \(vectors.total)")
+            do {
+                _ = try await book.page(at: 9)
+                d.check(false, "a page past the end is an error")
+            } catch {
+                d.check(error as? BookLookupError == .noSuchPage(index: 9, pageCount: 5), "a page past the end is an error")
+            }
+        } catch {
+            d.check(false, "the book can be looked up: \(error)")
+        }
+        let missing = PDFBook(url: URL(filePath: "/nowhere.pdf"))
+        let failed = (try? await missing.outline()) == nil
+        d.check(failed, "a missing file is an error, not an empty book")
+
+        d.check(d.exists("Page i (1 of 5)"), "the reader shows the printed number")
+        await d.press("Show Contents")
+        let listed = await d.wait(5) { d.exists("Section: 1.1 Products") }
+        d.check(listed, "Contents lists the sections")
+        d.check(d.isSelected("Section: Preface") == true, "marking the one being read")
+        await d.pause(0.7)
+        await d.snap("contents")
+        await d.press("Section: 1.1 Products")
+        let moved = await d.wait(5) { d.exists("Page 2 (4 of 5)") && !d.exists("Close Contents") }
+        d.check(moved, "tapping one goes there: \(reader.currentPageText)")
+
+        await d.type("vector", into: "Search PDF")
+        await d.press("Run Search")
+        let started = await d.wait(5) { d.exists("Result 3 of 4") }
+        d.check(started, "search starts from the page being read: \(reader.searchIndex + 1)")
+        await d.press("Show All Results")
+        _ = await d.wait(5) { d.exists("Close Results") }
+        await d.pause(0.7)
+        await d.snap("results")
+        d.check(d.exists("Found 3", exact: false) && reader.searchNote == "1 page has no text and wasn't searched.", "all are listed, and what wasn't searched")
+        await d.press("Found 1", exact: false)
+        let went = await d.wait(5) { reader.currentPage == 2 && !d.exists("Close Results") }
+        d.check(went, "tapping one goes to it: \(reader.currentPageText)")
+        d.check(reader.pdfView.highlightedSelections?.count == 4 - 1, "results near the page are highlighted: \(reader.pdfView.highlightedSelections?.count ?? 0)")
+        await d.pause(0.7)
+        await d.snap("found")
+
+        guard let plain = await openPDF("Calculus") else { return }
+        await d.press("Show Contents")
+        let none = await d.wait(5) { d.exists("No Contents") }
+        d.check(none, "a PDF without contents says so")
+        d.check(plain.currentPageText == "Page 1 of 5", "and has one number per page")
+    }
+
+    /// Talking to Claude beside the page: connecting, what each message carries, the typeset
+    /// reply, stopping, failures, and that it's all still there later.
+    private func pdfChat() async {
+        guard let reader = await openPDF("Linear Algebra") else { return }
+        if d.exists("Close Claude") { await d.press("Close Claude") }
+        reader.go(toPage: 3)
+        await d.pause(0.5)
+        let chat = reader.chat
+        func sent(_ index: Int) -> [JSONValue] { StandInClaude.bodies[safe: index]?["messages"]?.array ?? [] }
+        func kinds(_ message: JSONValue?) -> [String] { message?["content"]?.array?.compactMap { $0["type"]?.string } ?? [] }
+        func words(_ message: JSONValue?) -> String { message?["content"]?.array?.compactMap { $0["text"]?.string }.joined(separator: "\n") ?? "" }
+        func ask(_ text: String) async {
+            await d.type(text, into: "Ask Claude")
+            _ = await d.wait(3) { d.isEnabled("Send to Claude") == true }
+            await d.press("Send to Claude")
+        }
+        func done() async -> Bool { await d.wait(15) { !chat.isReplying } }
+        func onPage(_ script: String) async -> String {
+            (try? await chat.page?.callJavaScript("return String(\(script))")) as? String ?? "-"
+        }
+
+        await d.press("Open Claude")
+        let asks = await d.wait(5) { d.exists("Connect Claude") }
+        d.check(asks && !d.exists("Send to Claude"), "without a key it asks to connect")
+        await d.pause(1)
+        d.check(reader.currentPage == 3, "opening it keeps the page: \(reader.currentPage + 1)")
+        await d.snap("connect")
+        await d.type("sk-ant-wrong", into: "Claude API Key")
+        await d.press("Connect Claude")
+        let refused = await d.wait(5) { d.exists("Connect Problem: Anthropic didn't accept this API key.") }
+        d.check(refused && ClaudeAccount.shared.key == nil, "a wrong key says so and isn't kept")
+        await d.type(" \(StandInClaude.goodKey)\n", into: "Claude API Key")
+        await d.press("Connect Claude")
+        let connected = await d.wait(5) { d.exists("Ask Claude", exact: false) || ClaudeAccount.shared.isConnected }
+        d.check(connected && ClaudeAccount.shared.key == StandInClaude.goodKey, "a good one connects, without stray spaces")
+        await d.pause(0.7)
+        await d.snap("empty")
+
+        StandInClaude.answer = """
+            The **cross product** of $\\mathbf{P}$ and $\\mathbf{Q}$ gives a vector *perpendicular* to both, with length
+
+            $$\\|\\mathbf{P}\\times\\mathbf{Q}\\| = \\|\\mathbf{P}\\|\\,\\|\\mathbf{Q}\\|\\sin\\alpha$$
+
+            - It's zero when they're parallel.
+            - Swapping them flips its sign.
+
+            <img src=x onerror="window.hacked=1"> costs $5 or $6.
+            """
+        await ask("What does the cross product give?")
+        let replied = await done()
+        d.check(replied && chat.entries.count == 2 && chat.problem == nil, "Claude replies: \(chat.problem ?? "no problem")")
+        d.check(chat.entries.last?.text == StandInClaude.answer, "the whole reply is kept")
+        let headers = StandInClaude.headers.first ?? [:]
+        d.check(headers["x-api-key"] == StandInClaude.goodKey && headers["anthropic-version"] == "2026-10-21", "it's sent with the key")
+        d.check(kinds(sent(0).first) == ["image", "text", "text"], "with the page's picture: \(kinds(sent(0).first))")
+        for piece in ["Linear Algebra", "Page 2 (4 of 5)", "1.1 Products", "product of two vec-", "What does the cross product give?"] {
+            d.check(words(sent(0).first).contains(piece), "the message has: \(piece)")
+        }
+        _ = await d.wait(5) { chat.page != nil }
+        await d.pause(1)
+        let shown = await onPage("[document.querySelectorAll('.katex').length, document.querySelectorAll('.katex-display').length, document.querySelectorAll('.b li').length, document.querySelectorAll('.b strong').length, document.querySelectorAll('.b em').length, document.querySelectorAll('.bad, img').length, window.hacked]")
+        d.check(shown == "3,1,2,1,1,0,", "typeset, with nothing it says run as code: \(shown)")
+        let prices = await onPage("document.getElementById('chat').textContent.includes('costs $5 or $6.')")
+        d.check(prices == "true", "prices aren't math")
+        await d.snap("reply")
+
+        await ask("And if they're parallel?")
+        _ = await done()
+        d.check(sent(1).count == 3 && sent(1).first == sent(0).first, "the next message carries the conversation, unchanged")
+        d.check(sent(1)[safe: 1]?["content"]?.array?.first?["signature"]?.string == "signed", "with Claude's thinking as it came")
+        d.check(kinds(sent(1).last) == ["text", "text"], "the same page's picture isn't sent twice")
+
+        reader.go(toPage: 1)
+        _ = await d.wait(5) { reader.currentPage == 1 }
+        await ask("And this page?")
+        _ = await done()
+        d.check(kinds(sent(2).last) == ["image", "text", "text"] && words(sent(2).last).contains("no text"), "a new page goes with its picture")
+
+        reader.go(toPage: 3)
+        await d.press("Pen Tool")
+        _ = await d.wait(5) { reader.debugVisibleCanvasPages.contains(3) }
+        d.check(reader.debugDraw(TestInk.drawing(["x=4"]), onPage: 3), "there's handwriting on the page")
+        await ask("Without my writing")
+        _ = await done()
+        d.check(kinds(sent(3).last) == ["text", "text"], "handwriting stays out")
+        await d.press("Include Writing in Chat")
+        await ask("With my writing")
+        _ = await done()
+        d.check(kinds(sent(4).last) == ["image", "text", "text"] && words(sent(4).last).contains("reader's own"), "until it's included")
+
+        StandInClaude.failures = [529, 529]
+        await ask("Busy twice?")
+        _ = await done()
+        d.check(chat.problem == nil && chat.entries.last?.isFromClaude == true, "busy twice is waited out")
+        let before = chat.entries.count
+        StandInClaude.failures = [400]
+        await ask("Will this fail?")
+        _ = await done()
+        d.check(d.exists("Try Again") && chat.entries.count == before + 1, "a failure keeps the message and offers Try Again: \(chat.problem ?? "-")")
+        await d.snap("failed")
+        StandInClaude.cutsOff = true
+        await d.press("Try Again")
+        _ = await done()
+        d.check(chat.problem == "The reply was cut off." && chat.entries.count == before + 1, "half a reply isn't passed off as whole")
+        await d.press("Try Again")
+        _ = await done()
+        d.check(chat.problem == nil && chat.entries.count == before + 2, "trying again gets the reply")
+
+        StandInClaude.delay = 0.25
+        await ask("Say a lot")
+        _ = await d.wait(10) { (chat.entries.last?.text.count ?? 0) > 30 && chat.isReplying }
+        await d.press("Stop Reply")
+        _ = await done()
+        d.check(chat.entries.last?.note == "Stopped" && (chat.entries.last?.text.count ?? 0) > 30, "Stop keeps what was said")
+        StandInClaude.delay = 2
+        await ask("Never mind")
+        _ = await d.wait(5) { chat.entries.last?.isStreaming == true }
+        await d.press("Stop Reply")
+        _ = await done()
+        d.check(chat.draft == "Never mind" && chat.entries.last?.note == "Stopped", "stopped before a word, the message goes back to the field")
+        StandInClaude.delay = 0.01
+        chat.draft = ""
+
+        if let item = pdfItems.first(where: { $0.title == "Linear Algebra" }) {
+            let fresh = PDFReaderController(item: item, context: context)
+            d.check(fresh.chat.entries == chat.entries && fresh.chat.includesWriting, "opened again, the conversation is still there")
+            fresh.close()
+        }
+        StandInClaude.answer = TestPDF.longAnswer
+        StandInClaude.delay = 0.03
+        await ask("Tell me everything")
+        _ = await d.wait(10) { (chat.entries.last?.text.count ?? 0) > 200 && chat.isReplying }
+        let top = "Math.round([...document.querySelectorAll('.me')].pop().getBoundingClientRect().top)"
+        let early = await onPage(top)
+        await d.snap("streaming")
+        _ = await done()
+        await d.pause(0.5)
+        let late = await onPage(top)
+        d.check(early == late && abs((Int(early) ?? 0) - 12) <= 1, "a long answer grows under its question, which stays at the top: \(early), \(late)")
+        let copies = await onPage("document.querySelectorAll('.copy').length === document.querySelectorAll('.claude').length")
+        d.check(copies == "true", "every finished reply can be copied")
+        let equations = await onPage("[...document.querySelectorAll('.claude:last-child .katex-display')].every(m => m.scrollWidth <= m.clientWidth + 1 || m.classList.contains('wide'))")
+        d.check(equations == "true", "a wide equation fits or shows that it scrolls")
+        StandInClaude.delay = 0.01
+
+        await d.press("New Conversation")
+        d.check(chat.entries.isEmpty && !chat.includesWriting && chat.conversations.count == 1, "a new one starts empty; the old one stays")
+        await ask("Fresh start")
+        _ = await done()
+        d.check(sent(StandInClaude.bodies.count - 1).count == 1 && chat.conversations.count == 2, "and sends nothing from before")
+        await d.press("New Conversation")
+        _ = await d.wait(3) { d.exists("Suggestion: Explain") }
+        await d.press("Suggestion: Explain")
+        _ = await done()
+        d.check(chat.entries.first?.text == "Explain this page." && chat.entries.count == 2, "a suggestion asks with one tap")
+        await d.press("Show Conversations")
+        await d.pause(1)
+        await d.snap("conversations")
+        await d.press("Delete Conversation")
+        await d.press("New Conversation")
+        chat.show(chat.conversations.first)
+        await d.press("Delete Conversation")
+        d.check(chat.conversations.count == 1 && chat.entries.isEmpty, "one can be deleted")
+
+        await d.press("Close Claude")
+        let closed = await d.wait(5) { d.exists("Open Claude") }
+        d.check(closed, "Close gives the page its room back")
+        await d.press("Settings")
+        _ = await d.wait(5) { d.exists("Disconnect Claude") }
+        await d.snap("settings")
+        await d.press("Disconnect Claude")
+        d.check(ClaudeAccount.shared.key == nil, "Disconnect removes the key")
+        await d.press("Notes")
+        _ = await d.wait(5) { d.exists("Delete This PDF") }
+        await d.press("Delete This PDF")
+        _ = await d.wait(5) { d.exists("Confirm Delete PDF") }
+        await d.press("Confirm Delete PDF")
+        let gone = await d.wait(5) { ((try? context.fetchCount(FetchDescriptor<ChatMessage>())) ?? -1) == 0 }
+        d.check(gone, "deleting the PDF deletes its conversations")
+    }
+
+    private var storedMarks: [PDFMark] { (try? context.fetch(FetchDescriptor<PDFMark>())) ?? [] }
+
+    /// Highlighting selected text, also across pages: drawn, redrawing only its pages,
+    /// undoable, listed, jumped to, deleted, and kept.
+    private func pdfHighlight() async {
+        guard let reader = await openPDF() else { return }
+        d.check(!d.exists("Highlight Selection"), "no Highlight button without a selection")
+        d.check(reader.debugSelect(TestPDF.searchWord), "a word on page 3 is selected")
+        _ = await d.wait(3) { d.exists("Highlight Selection") }
+        await d.snap("selection")
+        await d.press("Highlight Selection")
+        d.check(reader.marks.count == 1 && reader.marks[0].text == TestPDF.searchWord && reader.marks[0].pageIndex == 2,
+                "its text and page are kept: \(reader.marks.map(\.text))")
+        d.check(reader.markCounts.highlights == 1, "it's drawn on the page")
+        d.check(reader.lastRedrawnPages == [2], "only page 3 is redrawn: \(reader.lastRedrawnPages)")
+        d.check(TestPDF.searchRect.insetBy(dx: -4, dy: -4).contains(reader.marks[0].bounds), "over the word: \(reader.marks[0].bounds)")
+        d.check(reader.selectedText == nil, "the selection is cleared")
+        d.check(storedMarks.count == 1 && storedMarks.first?.pdf?.id == reader.item.id, "it's saved with its PDF")
+
+        d.check(reader.debugSelect(fromPage: 0, throughPage: 1), "text across pages 1 and 2 is selected")
+        _ = await d.wait(3) { d.exists("Highlight Selection") }
+        await d.press("Highlight Selection")
+        d.check(reader.marks.map(\.pageIndex) == [0, 1, 2], "one mark for each page, in page order: \(reader.marks.map(\.pageIndex))")
+        d.check(reader.lastRedrawnPages == [0, 1], "page 3 is left alone: \(reader.lastRedrawnPages)")
+        d.check((reader.marks.first?.areas.count ?? 0) == 2, "one area per line: \(reader.marks.first?.areas.count ?? 0)")
+        d.check(reader.marks.first?.text.contains(TestPDF.definition) == true && reader.marks.first?.text.contains("page 2") == false,
+                "each with its own page's text: \(reader.marks.first?.text ?? "-")")
+        reader.go(toPage: 0)
+        await d.pause(0.7)
+        await d.snap("highlighted")
+        await d.press("PDF Undo")
+        d.check(reader.marks.count == 1 && storedMarks.count == 1, "one Undo takes both off: \(reader.marks.count)")
+        await d.press("PDF Redo")
+        d.check(reader.marks.count == 3 && storedMarks.count == 3, "one Redo brings both back: \(reader.marks.count)")
+        reader.refreshMarks()
+        d.check(reader.lastRedrawnPages.isEmpty, "nothing changed, nothing redrawn")
+
+        await d.press("Show Marks")
+        let listed = await d.wait(5) { d.exists("Mark: \(TestPDF.searchWord)") }
+        d.check(listed, "the list has the highlight")
+        await d.pause(0.7)
+        await d.snap("list")
+        await d.press("Mark: \(TestPDF.searchWord)")
+        let jumped = await d.wait(5) { reader.currentPage == 2 && !d.exists("Close Marks") }
+        d.check(jumped, "tapping it closes the list and goes to page 3: page \(reader.currentPage + 1)")
+        await d.pause(0.7)
+        d.check(reader.pdfView.visiblePages.contains { reader.document?.index(for: $0) == 2 }, "page 3 is on screen")
+        await d.snap("jumped")
+
+        await d.press("Show Marks")
+        _ = await d.wait(5) { d.exists("Delete Mark: \(TestPDF.searchWord)") }
+        await d.press("Delete Mark: \(TestPDF.searchWord)")
+        d.check(reader.marks.count == 2 && storedMarks.count == 2
+                && reader.markCounts.highlights == reader.marks.map(\.areas.count).reduce(0, +), "Delete takes it off the page and out of the store")
+        await d.press("Close Marks")
+        _ = await d.wait(3) { !d.exists("Close Marks") }
+        await d.press("PDF Undo")
+        d.check(reader.marks.last?.text == TestPDF.searchWord && storedMarks.count == 3, "Undo brings it back")
+
+        if let item = pdfItems.first {
+            let fresh = PDFReaderController(item: item, context: context)
+            d.check(fresh.marks == reader.marks && fresh.markCounts == reader.markCounts, "a fresh reader shows the same marks")
+            fresh.close()
+        }
+        await d.press("Delete This PDF")
+        _ = await d.wait(5) { d.exists("Confirm Delete PDF") }
+        await d.press("Confirm Delete PDF")
+        let gone = await d.wait(5) { pdfItems.isEmpty && storedMarks.isEmpty }
+        d.check(gone, "deleting the PDF deletes its marks: \(storedMarks.count) left")
+    }
+
+    private var storedPostils: [Postil] { (try? context.fetch(FetchDescriptor<Postil>())) ?? [] }
+
+    /// Little notes linked to selected text or to a page: made, typed and written, drawn on
+    /// the page, listed for the book, changed, undone, and deleted with the PDF.
+    private func pdfPostil() async {
+        guard let reader = await openPDF("Linear Algebra") else { return }
+        for close in ["Close Claude", "Close Postils"] where d.exists(close) { await d.press(close) }
+        reader.go(toPage: 3)
+        await d.pause(0.7)
+
+        // On the page.
+        await d.press("Make Postil")
+        let opened = await d.wait(5) { d.exists("Postil Done") }
+        d.check(opened, "Make Postil opens one beside the page")
+        d.check(reader.postilEditor?.pageIndex == 3 && reader.postilEditor?.areas.isEmpty == true, "with nothing selected it's on the page being read")
+        d.check(reader.postilMarkerCount == 1, "its marker shows right away: \(reader.postilMarkerCount)")
+        await d.press("Postil Done")
+        let closed = await d.wait(3) { d.exists("Open Postils") }
+        d.check(closed, "Done closes the panel it opened")
+        d.check(reader.postils.isEmpty && storedPostils.isEmpty && !reader.canUndo && reader.postilMarkerCount == 0, "an empty one is never made")
+
+        await d.press("Make Postil")
+        _ = await d.wait(5) { d.exists("Postil Done") }
+        await d.type("Review before the exam: $x^2$", into: "Postil Text")
+        let autosaved = await d.wait(4) { storedPostils.first?.text == "Review before the exam: $x^2$" }
+        d.check(autosaved, "it's saved while it's open")
+        d.check(!reader.canUndo, "without a step to undo yet")
+        await d.press("Postil Done")
+        d.check(reader.postils.count == 1 && storedPostils.first?.pdf?.id == reader.item.id, "it's kept with its book")
+
+        // On selected text, written by hand.
+        d.check(reader.debugSelect("product of two"), "text is selected")
+        _ = await d.wait(3) { d.exists("Postil on Selection") }
+        await d.pause(0.5)
+        await d.snap("selection")
+        await d.press("Postil on Selection")
+        _ = await d.wait(5) { d.exists("Postil Done") }
+        guard let editor = reader.postilEditor else { return d.check(false, "a postil opens on the selection") }
+        d.check(editor.quote.lowercased() == "product of two" && editor.areas.count == 1, "it's linked to the text: \(editor.quote)")
+        d.check(reader.selectedText == nil, "the selection is cleared")
+        let linkedPage = editor.pageIndex
+        editor.page.drawing = TestInk.drawing(["x=4"])
+        let read = await d.wait(20) { !editor.reading.isEmpty && !editor.isReading }
+        d.check(read, "its handwriting is read: \(editor.reading)")
+        await d.pause(0.7)
+        await d.snap("writing")
+        await d.press("Postil Done")
+        let linked = reader.postils.first { $0.id == editor.id }
+        d.check(linked?.drawingData.isEmpty == false && linked?.reading == editor.reading, "ink and reading are kept")
+        await d.pause(0.7)
+        await d.snap("markers")
+
+        // The list.
+        await d.press("Open Postils")
+        let listed = await d.wait(5) { d.exists("Postil: Review", exact: false) && d.exists("Postil: \(linked?.title ?? "-")") }
+        d.check(listed, "the panel lists the book's postils")
+        await d.pause(1)
+        await d.snap("list")
+        reader.go(toPage: 0)
+        await d.pause(0.5)
+        await d.press("Postil: \(linked?.title ?? "-")")
+        let jumped = await d.wait(5) { reader.currentPage == linkedPage && reader.postilEditor?.id == editor.id }
+        d.check(jumped, "tapping one opens it and goes to its page: \(reader.currentPage + 1)")
+        d.check(reader.postilEditor?.page.drawing.strokes.isEmpty == false, "with its handwriting")
+        await d.pause(1)
+        await d.snap("opened")
+        await d.type("See page 2", into: "Postil Text")
+        await d.press("Postil Done")
+        d.check(d.exists("Close Postils"), "Done goes back to the list")
+        d.check(storedPostils.first { $0.id == editor.id }?.text == "See page 2", "the change is kept")
+        await d.press("PDF Undo")
+        d.check(reader.postils.first { $0.id == editor.id }?.text == "", "Undo takes back the change, all at once")
+        await d.press("PDF Redo")
+        d.check(reader.postils.first { $0.id == editor.id }?.text == "See page 2", "Redo puts it back")
+
+        // Closed in a hurry, it's still read.
+        await d.press("Make Postil")
+        _ = await d.wait(5) { d.exists("Postil Done") }
+        let quick = reader.postilEditor
+        quick?.page.drawing = TestInk.drawing(["x=4"])
+        await d.press("Postil Done")
+        let late = await d.wait(20) { storedPostils.first { $0.id == quick?.id }?.reading.isEmpty == false }
+        d.check(late, "handwriting is read after Done too")
+
+        // Claude comes in beside it.
+        await d.press("Make Postil")
+        _ = await d.wait(5) { d.exists("Postil Done") }
+        await d.type("Ask about this", into: "Postil Text")
+        d.check(reader.debugSelect("product of two"), "text is selected meanwhile")
+        _ = await d.wait(3) { d.exists("Ask About Selection") }
+        await d.press("Ask About Selection")
+        let beside = await d.wait(5) { d.exists("Close Claude") && d.exists("Postil Done") }
+        d.check(beside, "asking Claude keeps the postil open beside it")
+        await d.press("Postil Done")
+        d.check(storedPostils.contains { $0.text == "Ask about this" }, "and it's kept")
+        await d.press("Close Claude")
+        if d.exists("Open Postils") { await d.press("Open Postils") }
+        _ = await d.wait(5) { d.exists("Delete Postil: Ask about this") }
+        let count = reader.postils.count
+        await d.press("Delete Postil: Ask about this")
+        d.check(reader.postils.count == count - 1 && storedPostils.count == count - 1, "Delete takes it out of the store")
+        await d.press("PDF Undo")
+        d.check(reader.postils.count == count && storedPostils.count == count, "Undo brings it back")
+
+        if let item = pdfItems.first(where: { $0.title == "Linear Algebra" }) {
+            let fresh = PDFReaderController(item: item, context: context)
+            d.check(fresh.postils.map(\.id) == reader.postils.map(\.id) && fresh.postilMarkerCount == reader.postilMarkerCount,
+                    "a fresh reader shows the same postils")
+            fresh.close()
+        }
+        await d.press("Delete This PDF")
+        _ = await d.wait(5) { d.exists("Confirm Delete PDF") }
+        await d.press("Confirm Delete PDF")
+        let gone = await d.wait(5) { storedPostils.isEmpty }
+        d.check(gone, "deleting the PDF deletes its postils: \(storedPostils.count) left")
+    }
+
+    /// Claude sees the postils, and makes, changes and deletes postils and cards.
+    private func pdfTools() async {
+        guard let reader = await openPDF("Linear Algebra") else { return }
+        try? await ClaudeAccount.shared.connect(StandInClaude.goodKey)
+        reader.go(toPage: 3)
+        await d.pause(0.7)
+        let chat = reader.chat
+        var cards: [Problem] { (try? context.fetch(FetchDescriptor<Problem>(sortBy: [SortDescriptor(\.sortIndex)]))) ?? [] }
+        func last() -> JSONValue? { StandInClaude.bodies.last?["messages"]?.array?.last }
+        func kinds(_ message: JSONValue?) -> [String] { message?["content"]?.array?.compactMap { $0["type"]?.string } ?? [] }
+        func words(_ message: JSONValue?) -> String { message?["content"]?.array?.compactMap { $0["text"]?.string ?? $0["content"]?.string }.joined(separator: "\n") ?? "" }
+        func ask(_ text: String, using calls: [[JSONValue]] = [], finishes: Bool = true) async {
+            StandInClaude.calls = calls
+            StandInClaude.answer = "Done: $x^2$."
+            await d.type(text, into: "Ask Claude")
+            _ = await d.wait(3) { d.isEnabled("Send to Claude") == true }
+            await d.press("Send to Claude")
+            if finishes { _ = await d.wait(15) { !chat.isReplying } }
+        }
+        func call(_ name: String, _ input: JSONValue) -> JSONValue { ["name": .string(name), "input": input] }
+
+        // What it sees.
+        d.check(reader.debugSelect("product of two"), "text is selected")
+        await d.press("Make Postil")
+        _ = await d.wait(5) { d.exists("Postil Done") }
+        await d.type("Is this $P \\times Q$?", into: "Postil Text")
+        guard let editor = reader.postilEditor else { return d.check(false, "a postil opens") }
+        editor.page.drawing = TestInk.drawing(["x=4"])
+        _ = await d.wait(20) { !editor.reading.isEmpty && !editor.isReading }
+        await d.press("Open Claude")
+        await ask("What's on this page?")
+        d.check(kinds(last()) == ["image", "text", "text"] && !words(last()).contains("postil"), "an open postil doesn't go by itself: \(kinds(last()))")
+        await d.press("New Conversation")
+        await d.press("Ask Claude From Postils")
+        d.check(chat.postils == [editor.id], "asking from a postil attaches it")
+        _ = await d.wait(5) { d.exists("Suggestion: Check This") }
+        await d.pause(1)
+        await d.snap("three")
+        await ask("Am I right?")
+        d.check(chat.problem == nil, "Claude replies: \(chat.problem ?? "ok")")
+        d.check(kinds(last()) == ["image", "image", "text", "text"], "the page and the handwriting go as pictures: \(kinds(last()))")
+        for piece in ["product of two", "P \\times Q", "attached this postil", "see picture 2", ReaderTools.shortID(editor.id)] {
+            d.check(words(last()).contains(piece), "the message has: \(piece)")
+        }
+        d.check(StandInClaude.bodies.last?["tools"]?.array?.count == 8, "Claude has its tools")
+        d.check(chat.entries.first?.note == "Page 2 · 1 postil", "the message says one went along: \(chat.entries.first?.note ?? "-")")
+        await ask("And again?")
+        d.check(chat.postils.isEmpty && kinds(last()) == ["text", "text"] && !words(last()).contains("postil"), "the next message goes without it")
+        await d.press("Attach Postils")
+        let listed = await d.wait(5) { d.exists("Attach: Is this", exact: false) }
+        d.check(listed, "the paperclip lists the postils")
+        await d.press("Attach: Is this", exact: false)
+        await d.pause(1)
+        await d.snap("picker")
+        await d.press("Done Attaching")
+        _ = await d.wait(5) { !d.exists("Done Attaching") }
+        await d.pause(0.7)
+        await d.snap("attached")
+        d.check(chat.postils == [editor.id] && d.exists("Remove Chat Postil", exact: false), "picking one attaches it")
+        await ask("This one?")
+        d.check(kinds(last()) == ["text", "text"] && words(last()).contains("picture is earlier"), "its picture isn't sent twice: \(kinds(last()))")
+        await d.press("Ask Claude From Postils")
+        await d.press("Remove Chat Postil", exact: false)
+        d.check(chat.postils.isEmpty, "and it can be taken off")
+
+        // Cards.
+        await ask("Make two cards", using: [[call("find_cards", [:])], [call("create_cards", ["cards": [
+            ["front": "What is $P \\times Q$?", "back": "$$PQ\\sin\\alpha$$", "position": 4], ["front": "Parallel?", "back": "Zero"]]])]])
+        d.check(cards.map(\.front) == ["What is $P \\times Q$?", "Parallel?"], "Claude makes cards: \(cards.map(\.front))")
+        d.check(cards.first?.pdfSource?.pageIndex == 3 && cards.first?.set != nil, "from this page, in the book's set")
+        d.check(kinds(last()) == ["tool_result"], "what came of it goes back")
+        d.check(chat.entries.filter(\.isAction).map(\.note) == ["Made 2 cards in \(cards.first?.set?.title ?? "-")"], "the conversation says so: \(chat.entries.filter(\.isAction).map(\.note))")
+        await d.pause(1)
+        await d.snap("made")
+        let first = ReaderTools.shortID(cards.first?.id ?? UUID())
+        await ask("Broken math", using: [[call("update_cards", ["cards": [["id": .string(first), "back": "$\\frac{1$"]]])]])
+        d.check(cards.first?.back == "$$PQ\\sin\\alpha$$" && words(last()).contains("can't render"), "math that won't render is refused")
+        await ask("Fix it", using: [[call("update_cards", ["cards": [["id": .string(first), "back": "A vector"]]])]])
+        d.check(cards.first?.back == "A vector" && cards.first?.front.hasPrefix("What") == true, "a card's back is changed, its front kept")
+        await d.press("PDF Undo")
+        d.check(cards.first?.back == "$$PQ\\sin\\alpha$$", "Undo takes the change back")
+        await d.press("PDF Undo")
+        d.check(cards.isEmpty, "and then the cards")
+        await d.press("PDF Redo")
+        d.check(cards.count == 2, "Redo makes them again")
+
+        // Deleting asks.
+        let ids = cards.map { JSONValue.string(ReaderTools.shortID($0.id)) }
+        await ask("Delete them", using: [[call("delete_cards", ["ids": .array(ids)])]], finishes: false)
+        let asked = await d.wait(10) { d.exists("Let Claude Delete") }
+        d.check(asked && cards.count == 2 && chat.deletion?.details.title == "Delete 2 cards?", "deleting waits for a yes")
+        await d.pause(0.7)
+        await d.snap("delete")
+        await d.press("Keep From Claude")
+        _ = await d.wait(15) { !chat.isReplying }
+        d.check(cards.count == 2 && words(last()).contains("said no"), "no keeps them, and Claude is told")
+        await ask("Really", using: [[call("delete_cards", ["ids": .array(ids)])]], finishes: false)
+        _ = await d.wait(10) { d.exists("Let Claude Delete") }
+        await d.press("Stop Reply")
+        _ = await d.wait(5) { !chat.isReplying }
+        d.check(cards.count == 2 && chat.deletion == nil && chat.draft == "Really", "Stop is a no too")
+        chat.draft = ""
+        await ask("Yes, delete", using: [[call("delete_cards", ["ids": .array(ids)])]], finishes: false)
+        _ = await d.wait(10) { d.exists("Let Claude Delete") }
+        await d.press("Let Claude Delete")
+        _ = await d.wait(15) { !chat.isReplying }
+        d.check(cards.isEmpty, "yes deletes them")
+
+        // Postils.
+        let open = JSONValue.string(ReaderTools.shortID(editor.id))
+        await ask("Postils", using: [[
+            call("update_postils", ["postils": [["id": open, "text": "Yes: $P \\times Q$"]]]),
+            call("create_postils", ["postils": [["text": "See the figure", "quote": "Take the cross product", "position": 4],
+                                                ["text": "On this page", "quote": "not there"]]])]])
+        d.check(reader.postilEditor?.text == "Yes: $P \\times Q$" && reader.postilEditor?.page.drawing.strokes.isEmpty == false,
+                "the open postil shows what Claude wrote, with its handwriting")
+        let made = reader.postils.first { $0.text == "See the figure" }
+        d.check(made?.areas.count == 2, "a new one is linked to its words, over two lines: \(made?.quote ?? "-")")
+        d.check(reader.postils.first { $0.text == "On this page" }?.areas.isEmpty == true && words(last()).contains("weren't found"), "or to the page when they aren't there")
+        await ask("Remove one", using: [[call("delete_postils", ["ids": [.string(ReaderTools.shortID(made?.id ?? UUID()))]])]], finishes: false)
+        _ = await d.wait(10) { d.exists("Let Claude Delete") }
+        await d.press("Let Claude Delete")
+        _ = await d.wait(15) { !chat.isReplying }
+        d.check(storedPostils.count == 2, "a postil is deleted after a yes: \(storedPostils.count)")
+        await d.press("PDF Undo")
+        d.check(storedPostils.count == 3, "and Undo brings it back")
+
+        await ask("Look them up", using: [[call("find_postils", [:])]])
+        let messages = StandInClaude.bodies.last?["messages"]?.array ?? []
+        d.check(words(last()).contains("See the figure"), "asked to, Claude can look them up")
+        let results = messages.flatMap { $0["content"]?.array ?? [] }
+        let used = results.filter { $0["type"] == "tool_use" }.count, answered = results.filter { $0["type"] == "tool_result" }.count
+        d.check(used == answered && used > 8, "every tool use has its result: \(used), \(answered)")
+        await d.pause(1)
+        let order = (try? await chat.page?.callJavaScript("return [...document.querySelectorAll('.m')].pop().className")) as? String
+        d.check(order == "m claude", "the answer comes last: \(order ?? "-")")
+        await d.snap("end")
+    }
+
+    /// The book, its postils and Claude in every arrangement, and each in full screen.
+    private func pdfWorkspace() async {
+        guard let reader = await openPDF("Linear Algebra") else { return }
+        try? await ClaudeAccount.shared.connect(StandInClaude.goodKey)
+        reader.go(toPage: 3)
+        for (quote, text) in [("product of two", "Order matters: $P \\times Q = -Q \\times P$"), ("Products", "Compare with the dot product")] {
+            _ = reader.debugSelect(quote)
+            await d.press("Make Postil")
+            _ = await d.wait(5) { d.exists("Postil Done") }
+            await d.type(text, into: "Postil Text")
+            await d.press("Postil Done")
+        }
+        d.check(!d.exists("Close Postils") && reader.currentPage == 3, "the book is alone again, on its page")
+        await d.press("Open Postils")
+        await d.press("Open Claude")
+        let all = await d.wait(5) { d.exists("Close Postils") && d.exists("Close Claude") }
+        d.check(all, "all three show")
+        await d.pause(1)
+        await d.snap("all")
+        await d.press("Arrange Stacked")
+        await d.pause(1)
+        await d.snap("stacked")
+        d.check(reader.pdfView.bounds.width > 700, "stacked, the book has the whole width: \(reader.pdfView.bounds.width)")
+        await d.press("Swap Sides")
+        await d.pause(1)
+        await d.snap("swapped")
+        await d.press("Swap Sides")
+        await d.press("Arrange Automatic")
+
+        await d.press("Postils Full Screen")
+        let full = await d.wait(5) { d.exists("Exit Full Screen (Postils)") && !d.exists("Close Claude") }
+        d.check(full, "the postils go full screen")
+        await d.press("Postil: Compare with the dot product")
+        await d.pause(1)
+        await d.snap("postils-full")
+        d.check(d.exists("Postil Done") && d.exists("Postil: Order", exact: false), "with the list and the open one side by side")
+        await d.press("Ask Claude From Postils")
+        _ = await d.wait(5) { d.exists("Suggestion: Check This") }
+        await d.pause(1)
+        await d.snap("postils-claude")
+        d.check(d.exists("Exit Full Screen (Claude)") && d.exists("Chat Page: 2"), "Claude comes in beside them, about the open postil's page")
+        await d.press("Exit Full Screen (Claude)")
+        let back = await d.wait(5) { d.exists("Postil Done") && d.exists("Close Claude") && d.exists("Book Full Screen") }
+        await d.press("Postil Done")
+        d.check(back, "leaving full screen brings all three back")
+        d.check(d.exists("Suggestion: Check This"), "the attached postil stays attached until it's sent or taken off")
+        await d.press("Remove Chat Postil", exact: false)
+        await d.press("Claude Full Screen")
+        await d.pause(1)
+        await d.snap("claude-full")
+        d.check(d.exists("Suggestion: Summarize"), "alone, Claude offers to go over the postils")
+        await d.press("Exit Full Screen (Claude)")
+        await d.press("Book Full Screen")
+        await d.pause(1)
+        await d.snap("book-full")
+        d.check(d.exists("Exit Full Screen (Book)") && reader.currentPage == 3, "the book goes full screen on its page: \(reader.currentPage + 1)")
+        await d.press("Exit Full Screen (Book)")
+        await d.press("Close Claude")
+        await d.press("Close Postils")
+        let alone = await d.wait(5) { d.exists("Open Claude") && d.exists("Open Postils") }
+        d.check(alone, "closing both leaves the book")
+    }
+
+    /// Asking about part of a page: circling or selecting attaches it to the next message
+    /// to Claude, with its page, until it's sent or removed. Nothing is saved as a mark.
+    private func pdfAsk() async {
+        guard let reader = await openPDF("Linear Algebra") else { return }
+        if d.exists("Close Claude") { await d.press("Close Claude") }
+        let chat = reader.chat
+        StandInClaude.answer = "It's perpendicular to both."
+        let area = CGRect(x: 60, y: 60, width: 300, height: 130)
+        func last() -> [JSONValue] { StandInClaude.bodies.last?["messages"]?.array?.last?["content"]?.array ?? [] }
+        func kinds() -> [String] { last().compactMap { $0["type"]?.string } }
+        func words() -> String { last().compactMap { $0["text"]?.string }.joined(separator: "\n") }
+        func pictures() -> [String] { last().compactMap { $0["source"]?["data"]?.string } }
+        func send(_ text: String) async {
+            await d.type(text, into: "Ask Claude")
+            _ = await d.wait(3) { d.isEnabled("Send to Claude") == true }
+            await d.press("Send to Claude")
+            _ = await d.wait(15) { !chat.isReplying }
+        }
+
+        await d.press("Circle Tool")
+        d.check(reader.tool == .ask && !reader.pdfView.isInMarkupMode, "without a card, circling is for Claude; it doesn't write")
+        d.check(d.exists("PDF Make Cards") && reader.tools.count == 4, "four tools leave Make Cards in the toolbar")
+        reader.debugCircle(area, onPage: 3)
+        let asks = await d.wait(5) { d.exists("Connect Claude") }
+        d.check(asks && reader.composer == nil, "circling opens Claude, not a card; without a key it asks to connect")
+        await d.type(StandInClaude.goodKey, into: "Claude API Key")
+        await d.press("Connect Claude")
+        let attached = await d.wait(5) { d.exists("Chat Part: page 2") }
+        d.check(attached, "once connected, the circled part is there to ask about")
+        d.check(reader.markCounts.asks == 1 && reader.lastRedrawnPages == [3], "and outlined, redrawing only its page")
+        d.check(StandInClaude.bodies.isEmpty, "nothing is sent by itself")
+        await d.pause(1)
+        d.check(reader.currentPage == 3, "the page stays: \(reader.currentPage + 1)")
+        await d.snap("attached")
+
+        reader.go(toPage: 0)
+        _ = await d.wait(5) { reader.currentPage == 0 }
+        await send("What is this?")
+        d.check(kinds() == ["image", "image", "text", "text"], "it goes with its page's picture and its own: \(kinds())")
+        for piece in ["Page 2 (4 of 5)", "1.1 Products", "picture shows that part", "Take the cross", "What is this?"] {
+            d.check(words().contains(piece), "even from another page, the message has: \(piece)")
+        }
+        d.check(chat.entries.first?.note == "About part of page 2", "the message says what it was about")
+        await d.pause(0.5)
+        let pictured = (try? await chat.page?.callJavaScript("return document.querySelectorAll('.me img').length")) as? Int
+        d.check(pictured == 1, "and shows it")
+        let cleared = await d.wait(3) { chat.part == nil && reader.markCounts.asks == 0 }
+        d.check(cleared, "once sent, the outline goes")
+        await d.pause(0.7)
+        await d.snap("sent")
+
+        reader.debugCircle(area, onPage: 3)
+        await send("And again?")
+        let plain = pictures().last
+        d.check(kinds() == ["image", "text", "text"], "the page's picture isn't sent twice, the part's is")
+        await d.press("Pen Tool")
+        _ = await d.wait(5) { reader.debugVisibleCanvasPages.contains(3) }
+        var ink = TestInk.drawing(["x=4"])
+        ink.transform(using: CGAffineTransform(translationX: 120, y: 60))
+        d.check(reader.debugDraw(ink, onPage: 3), "there's handwriting over it")
+        await d.press("Circle Tool")
+        reader.debugCircle(area, onPage: 3)
+        await send("Without my writing")
+        d.check(pictures() == [plain].compactMap(\.self), "the part's picture leaves it out")
+        await d.press("Include Writing in Chat")
+        reader.debugCircle(area, onPage: 3)
+        await send("With my writing")
+        d.check(pictures().count == 2 && pictures().last != plain && words().contains("reader's own"), "until it's included")
+
+        reader.debugCircle(CGRect(x: 100, y: 200, width: 300, height: 200), onPage: 1)
+        await send("What's in this scan?")
+        d.check(words().contains("It has no text in the PDF"), "a part with no text can be asked about")
+
+        reader.debugCircle(area, onPage: 3)
+        _ = await d.wait(3) { d.exists("Remove Chat Part") }
+        await d.press("Remove Chat Part")
+        let removed = await d.wait(3) { reader.markCounts.asks == 0 && d.exists("Chat Page", exact: false) }
+        d.check(removed, "Remove takes it off")
+
+        StandInClaude.delay = 2
+        reader.debugCircle(area, onPage: 3)
+        await d.type("Never mind", into: "Ask Claude")
+        await d.press("Send to Claude")
+        _ = await d.wait(5) { chat.entries.last?.isStreaming == true }
+        await d.press("Stop Reply")
+        _ = await d.wait(5) { !chat.isReplying }
+        d.check(chat.part?.pageIndex == 3 && chat.draft == "Never mind", "stopped before a word, the part comes back with the message")
+        StandInClaude.delay = 0.01
+        chat.part = nil
+
+        await d.press("Select Tool")
+        _ = reader.debugSelect(fromPage: 2, throughPage: 3)
+        let offered = await d.wait(3) { d.exists("Highlight Selection") }
+        d.check(offered && !d.exists("Ask About Selection"), "with Claude open, a selection needs no Ask button")
+        await d.press("Close Claude")
+        _ = await d.wait(3) { d.exists("Ask About Selection") }
+        await d.press("Ask About Selection")
+        d.check(chat.part?.pageIndex == 2 && chat.part?.text.contains("A vector has a length.") == true && chat.part?.text.contains("cross") == true,
+                "a selection keeps all its text, from its first page: \(chat.part?.text ?? "-")")
+        d.check(reader.selectedText == nil, "and is cleared")
+        d.check(storedMarks.isEmpty && reader.marks.isEmpty, "nothing is kept as a mark")
+
+        do {
+            let above = try await reader.book.sections(atPage: 3, y: 20).map(\.title)
+            let below = try await reader.book.sections(atPage: 3, y: 200).map(\.title)
+            d.check(above == ["Chapter 1 Vectors"] && below == ["Chapter 1 Vectors", "1.1 Products"],
+                    "above a heading is still the section before it: \(above), \(below)")
+        } catch {
+            d.check(false, "sections can be read: \(error)")
+        }
     }
 
     /// Make Cards opens the composer. Circling text puts it on the front; the PDF keeps
@@ -1655,6 +2529,7 @@ extension UIScripts {
         let opened = await d.wait(5) { reader.composer != nil && d.exists("Close Composer") }
         d.check(opened, "Make Cards opens the composer")
         d.check(reader.tool == .circle, "with the Circle tool")
+        d.check(reader.tool == .circle && reader.tools.count == 4, "circling is for the card now")
         guard let composer = reader.composer else { return }
         d.check(composer.side == .front, "starting on the front")
         d.check(d.canvases.isEmpty, "the strip has no writing page until asked for")
@@ -1694,7 +2569,7 @@ extension UIScripts {
         d.check(card.set?.title == "Calculus" || card.set != nil, "into a set (\(card.set?.title ?? "-"))")
         d.check(composer.front.isEmpty && composer.back.isEmpty && composer.side == .front, "the composer starts the next card")
         d.check(d.exists("Composer: Added to", exact: false), "and says where the card went")
-        let unmarked = await d.wait(3) { reader.markCounts == (0, 0) }
+        let unmarked = await d.wait(3) { reader.markCounts == (0, 0, 0) }
         d.check(unmarked, "no marks stay on the page once the card is added: \(reader.markCounts)")
         await d.snap("added")
     }
@@ -1890,7 +2765,6 @@ extension UIScripts {
 extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
-#endif
 
 
 /// A math server for scenarios: answers with fixed LaTeX (or fails) and keeps the pictures.
@@ -1914,3 +2788,4 @@ final class StandInMathServer: PrintedMathReading, @unchecked Sendable {
         return latex
     }
 }
+#endif

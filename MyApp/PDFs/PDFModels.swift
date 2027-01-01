@@ -21,6 +21,12 @@ final class PDFItem {
     @Attribute(.externalStorage) var inkData: Data = Data()
     /// The folder it's in, if any (`Folder`).
     var folder: Folder?
+    /// Highlights, in no particular order.
+    @Relationship(deleteRule: .cascade, inverse: \PDFMark.pdf) var marks: [PDFMark] = []
+    /// Postils, in no particular order.
+    @Relationship(deleteRule: .cascade, inverse: \Postil.pdf) var postils: [Postil] = []
+    /// Conversations with Claude about it, in no particular order.
+    @Relationship(deleteRule: .cascade, inverse: \ChatConversation.pdf) var conversations: [ChatConversation] = []
 
     init(title: String, fileName: String, pageCount: Int) {
         id = UUID()

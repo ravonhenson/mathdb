@@ -22,7 +22,7 @@ ALL=(last-correct last-wrong last-chain last-chain-wrong circle-earlier circle-w
      study-tap-toggles-kind
      samples-off-saves-nothing samples-consent-cancel samples-fix samples-confirm samples-study-correct
      samples-study-wrong samples-turn-off samples-delete samples-export
-     pdf-import pdf-pages pdf-search pdf-rename-delete pdf-ink
+     pdf-import pdf-pages pdf-search pdf-rename-delete pdf-ink pdf-erase pdf-highlight pdf-postil pdf-tools pdf-workspace pdf-ask pdf-book pdf-chat
      folders-create-move folders-manage cards-folder-set study-all-due set-detail-pane pdf-card-circle pdf-card-write-math pdf-card-clear pdf-card-selection pdf-card-show-in-pdf
      pdf-card-read-math)
 SCENARIOS=(${@:-$ALL})

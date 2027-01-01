@@ -44,7 +44,7 @@ enum PDFStore {
         return item
     }
 
-    /// Deletes the PDF, its ink, and its file. Cards made from it stay.
+    /// Deletes the PDF, its ink and marks, and its file. Cards made from it stay.
     static func delete(_ item: PDFItem, context: ModelContext) {
         let url = item.fileURL
         context.delete(item)
@@ -63,16 +63,20 @@ enum PDFStore {
     // MARK: - Page geometry and text
 
     /// `rect` (page points, top-left origin) in PDFKit page space (origin at the bottom left).
-    static func pageSpace(_ rect: CGRect, on page: PDFPage) -> CGRect {
+    nonisolated static func pageSpace(_ rect: CGRect, on page: PDFPage) -> CGRect {
         let bounds = page.bounds(for: .mediaBox)
         return CGRect(x: rect.minX + bounds.minX, y: bounds.maxY - rect.maxY, width: rect.width, height: rect.height)
     }
 
     /// `rect` in PDFKit page space as page points from the page's top left.
-    static func topLeft(_ rect: CGRect, on page: PDFPage) -> CGRect {
+    nonisolated static func topLeft(_ rect: CGRect, on page: PDFPage) -> CGRect {
         let bounds = page.bounds(for: .mediaBox)
         return CGRect(x: rect.minX - bounds.minX, y: bounds.maxY - rect.maxY, width: rect.width, height: rect.height)
     }
+
+    /// The start of the `userName` of every annotation the reader adds to show marks.
+    /// They never go into the file, or into pictures of a page (`png(of:on:)`).
+    nonisolated static let markPrefix = "mathdb:"
 
     /// The printed text inside `rect` (PDFKit page space) as card text; empty when the
     /// page has no text there (a figure, a scan).

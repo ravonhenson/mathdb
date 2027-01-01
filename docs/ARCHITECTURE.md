@@ -11,8 +11,8 @@ Dependencies point down only.
 |---|---|---|
 | **Presentation** | `MyApp/Notes/*View.swift`, `PageCanvasView`, `DocumentPanel` | Main actor. Shows state, forwards user intents to the model. No recognition or storage logic. |
 | **Editor model** | `MyApp/Notes/NoteEditorModel.swift`, `MyApp/Sets/StudySession.swift` | Main actor, `@Observable`. Coordinate the layers below; implement none of their decisions. |
-| **Domain** | `Packages/MathDBCore` | Pure, `Sendable`, no UIKit/PencilKit/SwiftData/WebKit. Layout, line reading decisions, the document and its LaTeX; study scheduling (FSRS), queues, card text, answer checking. Unit-tested on the Mac. |
-| **Services** | `MyApp/Recognition`, `MyApp/Rendering` | Recognizers (Core ML, Vision, spell checker) behind `LineRecognizing`; `RecognitionPipeline`; KaTeX rendering and export. All CPU/ML work off the main actor. |
+| **Domain** | `Packages/MathDBCore` | Pure, `Sendable`, no UIKit/PencilKit/SwiftData/WebKit. Layout, line reading decisions, the document and its LaTeX; study scheduling (FSRS), queues, card text, answer checking; looking things up in a book (`BookLookup`); messages to Claude and its streamed replies (`ClaudeReply`). Unit-tested on the Mac. |
+| **Services** | `MyApp/Recognition`, `MyApp/Rendering` | Recognizers (Core ML, Vision, spell checker) behind `LineRecognizing`; `RecognitionPipeline`; KaTeX rendering and export. `MyApp/Chat`: Claude with the user's own key (see PDF_READER.md). All CPU/ML work off the main actor. |
 | **Persistence** | `MyApp/Persistence` | `NoteRepository` (SwiftData, versioned schema), `ReadingStore` (cached readings in Caches). |
 
 Vocabulary: see `Packages/MathDBCore/GLOSSARY.md`.

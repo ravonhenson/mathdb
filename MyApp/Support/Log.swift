@@ -10,6 +10,7 @@ nonisolated enum Log {
     static let layout = Logger(subsystem: subsystem, category: "layout")
     static let recognition = Logger(subsystem: subsystem, category: "recognition")
     static let persistence = Logger(subsystem: subsystem, category: "persistence")
+    static let chat = Logger(subsystem: subsystem, category: "chat")
     static let export = Logger(subsystem: subsystem, category: "export")
 
     /// Intervals for the stages in docs/ARCHITECTURE.md's performance budgets:

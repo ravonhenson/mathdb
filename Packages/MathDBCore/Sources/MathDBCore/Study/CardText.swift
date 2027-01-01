@@ -146,8 +146,13 @@ public enum CardText {
     /// (words hyphenated across a line break rejoined), spaces collapsed, and `$`
     /// escaped so it can't start math.
     public static func printed(_ text: String) -> String {
+        joinedLines(text).replacingOccurrences(of: "$", with: "\\$")
+    }
+
+    /// The same as plain text: nothing is escaped.
+    public static func joinedLines(_ text: String) -> String {
         var joined = ""
-        for line in text.split(whereSeparator: \.isNewline) {
+        for line in BookText.readable(text).split(whereSeparator: \.isNewline) {
             let piece = line.trimmingCharacters(in: .whitespaces)
             guard !piece.isEmpty else { continue }
             if joined.last == "-", let first = piece.first, first.isLowercase,
@@ -158,8 +163,7 @@ public enum CardText {
             }
             joined.append(piece)
         }
-        let collapsed = joined.split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
-        return collapsed.replacingOccurrences(of: "$", with: "\\$")
+        return joined.split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
     }
 
     /// Whether text taken from a printed page is (mostly) math, so its picture should be

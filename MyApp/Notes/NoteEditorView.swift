@@ -189,7 +189,7 @@ private struct NotePageView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Toggle(isOn: Binding(get: { cardMaker != nil },
                                  set: { cardMaker = $0 ? NoteCardMaker(folder: session.note.folder) : nil })) {
-                Text("Make Cards")
+                Label("Make Cards", systemImage: "rectangle.stack.badge.plus").labelStyle(.iconOnly)
             }
             .toggleStyle(.button)
             .disabled(session.lines.isEmpty && cardMaker == nil)

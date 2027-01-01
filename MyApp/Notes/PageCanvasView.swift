@@ -104,8 +104,13 @@ enum PageTool: Equatable {
     case eraser
 
     var pencilKitTool: any PKTool {
+        pencilKitTool(pen: PKInkingTool(.pen, color: .black, width: PKInkingTool.InkType.pen.defaultWidth))
+    }
+
+    /// The same, where the pen isn't the notes' black one (on a PDF's pages).
+    func pencilKitTool(pen: PKInkingTool) -> any PKTool {
         switch self {
-        case .pen: PKInkingTool(.pen, color: .black, width: PKInkingTool.InkType.pen.defaultWidth)
+        case .pen: pen
         case .eraser: PKEraserTool(.vector)
         }
     }
@@ -576,7 +581,7 @@ extension PageCanvas {
 /// Handles Apple Pencil double-tap and squeeze. Following the user's system setting,
 /// it switches between pen and eraser; actions that would open a tool palette are
 /// ignored, since the page has none.
-private final class PencilDelegate: NSObject, UIPencilInteractionDelegate {
+final class PencilDelegate: NSObject, UIPencilInteractionDelegate {
     let switchTool: () -> Void
 
     init(switchTool: @escaping () -> Void) {
